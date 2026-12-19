@@ -726,6 +726,7 @@ def _contact_intervals(frames, positions, speed_threshold, height_tolerance, fps
                                     seg_positions[-1].y - seg_positions[0].y)
         else:
             horiz_span = 0.0
+        mean_position = sum(seg_positions, Vector((0.0, 0.0, 0.0))) / len(seg_positions)
         intervals.append({
             "begin_frame": float(frames[i]),
             "end_frame": float(frames[j]),
@@ -733,6 +734,9 @@ def _contact_intervals(frames, positions, speed_threshold, height_tolerance, fps
             "end_s": float((frames[j] - frames[0]) / fps),
             "duration_s": float((frames[j] - frames[i]) / fps),
             "contact_samples": int(j - i + 1),
+            "begin_position_world": _vec(seg_positions[0]),
+            "end_position_world": _vec(seg_positions[-1]),
+            "mean_position_world": _vec(mean_position),
             "slip_path_xy": float(slip),
             "horizontal_span_xy": float(horiz_span),
             "mean_speed": float(sum(seg_speeds) / len(seg_speeds)),
@@ -1627,6 +1631,71 @@ def measure_action(obj, action, slot=None, *, stored=None, fps=FPS,
         ],
     }
 
+    def endpoint_info(kind, index):
+        root = selected_carrier if selected_carrier in arm_positions else None
+        ref = reference_bone if reference_bone in arm_positions else root
+        data = {
+            "kind": kind,
+            "frame": float(frames[index]),
+            "time_s": float((frames[index] - frames[0]) / fps),
+            "root_carrier": selected_carrier,
+            "root_position_armature": _vec(arm_positions[root][index]) if root else None,
+            "root_position_world": _vec(world_positions[root][index]) if root else None,
+            "root_orientation_armature_wxyz": _quat_wxyz(arm_rotations[root][index]) if root else None,
+            "root_orientation_world_wxyz": _quat_wxyz(world_rotations[root][index]) if root else None,
+            "reference_bone": ref,
+            "reference_position_armature": _vec(arm_positions[ref][index]) if ref else None,
+            "reference_position_world": _vec(world_positions[ref][index]) if ref else None,
+            "foot_positions_armature": {
+                bone: _vec(arm_positions[bone][index])
+                for bone in contact_bones if bone in arm_positions
+            },
+            "foot_positions_world": {
+                bone: _vec(world_positions[bone][index])
+                for bone in contact_bones if bone in world_positions
+            },
+        }
+        return data
+
+    staging_contacts = {}
+    for bone in contact_bones:
+        if bone not in contact_data:
+            continue
+        intervals = []
+        for interval in contact_data[bone]["contact_intervals"]:
+            intervals.append({
+                "begin_frame": interval["begin_frame"],
+                "end_frame": interval["end_frame"],
+                "begin_s": interval["begin_s"],
+                "end_s": interval["end_s"],
+                "duration_s": interval["duration_s"],
+                "begin_position_world": interval["begin_position_world"],
+                "end_position_world": interval["end_position_world"],
+                "mean_position_world": interval["mean_position_world"],
+                "min_height": interval["min_height"],
+                "max_height": interval["max_height"],
+                "mean_speed": interval["mean_speed"],
+            })
+        staging_contacts[bone] = intervals
+    staging_points = {
+        "diagnostic_only": True,
+        "note": ("read-only derived transforms for entry/exit/contact staging; "
+                 "no runtime anchor system, controller, IK or foot locking"),
+        "units": {"positions": "armature-local and Blender world (object transform included)",
+                  "time": "seconds from clip start at fps; frames in Action range",
+                  "assumed_meter": False},
+        "entry": endpoint_info("entry", 0),
+        "exit": endpoint_info("exit", -1),
+        "contacts": staging_contacts,
+        "root_travel": {
+            "selected_carrier": selected_carrier,
+            "armature_net_displacement": (selected_root_metrics or {}).get("net_displacement"),
+            "armature_path_length": (selected_root_metrics or {}).get("path_length"),
+            "world_net_displacement": (((travel_carriers.get(selected_carrier) or {}).get("world")
+                                        or {}).get("net_displacement")),
+            "loop_seam_status": loop_continuity["seam_status"],
+        },
+    }
     result = {
         "version": MOTION_VERSION,
         "scope": analysis.SCOPE_CURRENT,
@@ -1655,6 +1724,7 @@ def measure_action(obj, action, slot=None, *, stored=None, fps=FPS,
                      "the reference bone world metrics include object scale"),
         },
         "loop_continuity": loop_continuity,
+        "staging_points": staging_points,
         "events": events,
         "contacts": {
             "space": "blender_world_with_object_scale",

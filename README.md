@@ -124,6 +124,11 @@ This headless check covers the parser formats, seven creature records, the Fox
 import/selection helpers. See [HANDOFF.md](HANDOFF.md) for the M0 baseline and
 the M1–M6 plan.
 
+Validation and handoff documents for the fork: [M0–M6 report](docs/M0-M6_REPORT.md),
+[M6 validation](docs/M6_VALIDATION.md), [manual validation protocol](docs/MANUAL_VALIDATION.md),
+[coordinates, units and tolerances](docs/COORDINATES_UNITS.md) and
+[baseline technical debt](docs/TECH_DEBT_BASELINE.md).
+
 ## Credits
 
 `formats/paac.py`, the action chart reader, and `formats/motionblend.py`, the blend reader and writer, are the ones Broomy's research wrote from the game's own loaders. The mesh vertex layout follows CrimsonForge (github.com/hzeemr/crimsonforge, MIT). `formats/wwise.py` ports the part of ww2ogg (github.com/hcs64/ww2ogg) that the game's voice files need, and `formats/packed_codebooks_aoTuV_603.bin` is ww2ogg's codebook table; both are under ww2ogg's BSD 3-clause licence, Copyright (c) 2002 Xiph.org Foundation and (c) 2009-2016 Adam Gashlin, which `formats/wwise.py` reproduces in full. `cmu-mocap-index-text.txt` is the motion list of B. Hahne's BVH release of the CMU Graphics Lab Motion Capture Database. The data used for Motion capture from CMU and the examples' motions was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217. The loader uses the instruction length decoder of MinHook (github.com/TsudaKageyu/minhook), Copyright (C) 2009-2017 Tsuda Kageyu, with portions Copyright (c) 2008-2009 Vyacheslav Patkov, under the BSD 2-clause licence that `loader/MinHook-LICENSE.txt` reproduces in full. Ship that file with `CDAnimator.asi`.

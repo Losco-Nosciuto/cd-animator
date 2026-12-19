@@ -165,6 +165,26 @@ def motion_lines(result, limit=6):
                  f"({loop.get('max_bone_position_gap_bone')}) · max rotation gap "
                  f"{_n(loop.get('max_bone_rotation_gap_deg'), 2)}° ({loop.get('max_bone_rotation_gap_bone')}) "
                  f"· world seam velocity jump {_n(loop.get('seam_velocity_jump_world'))} units/s")
+    staging = result.get("staging_points")
+    if isinstance(staging, dict):
+        entry = staging.get("entry") or {}
+        exit_ = staging.get("exit") or {}
+        lines.append("  staging points (derived read-only; no runtime anchor/controller): "
+                     f"entry frame {_n(entry.get('frame'))} ({_n(entry.get('time_s'))} s) "
+                     f"root armature {_vec_text(entry.get('root_position_armature'))} "
+                     f"world {_vec_text(entry.get('root_position_world'))} · "
+                     f"exit frame {_n(exit_.get('frame'))} ({_n(exit_.get('time_s'))} s) "
+                     f"root armature {_vec_text(exit_.get('root_position_armature'))} "
+                     f"world {_vec_text(exit_.get('root_position_world'))}")
+        for bone, intervals in (staging.get("contacts") or {}).items():
+            if intervals:
+                first = intervals[0]
+                last = intervals[-1]
+                lines.append(f"    {bone} contact points: {len(intervals)} windows · first "
+                             f"{_n(first.get('begin_s'))}..{_n(first.get('end_s'))} s at "
+                             f"{_vec_text(first.get('begin_position_world'))}.."
+                             f"{_vec_text(first.get('end_position_world'))} world · last "
+                             f"{_n(last.get('begin_s'))}..{_n(last.get('end_s'))} s")
     events = result.get("events", {})
     lines.append(f"  Events/Phases (raw cd_meta, loaded={_n(events.get('loaded'))}): "
                  f"events {events.get('event_count')} · beyond duration {events.get('events_beyond_duration')} "
