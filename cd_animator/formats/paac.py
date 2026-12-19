@@ -3,9 +3,10 @@ say which clip each state plays.
 
 From Broomy's research (its chart schema, MIT), read from the game's own
 reader for build 1.0.0.3392 and checked on 1.0.0.3462. A chart is a flat
-run of count-prefixed arrays with no offsets, so it parses to the last
-byte and packs back byte for byte from the tree; 558 of the game's 560
-charts do. The two commonactioninfo charts are another kind.
+run of count-prefixed arrays that packs back byte for byte from the tree.
+The newer layout in Steam build 27471360 expands AiMoveSpeedInfo from
+0x94 to 0xA4 bytes and omits the empty reflection block before CountInfo.
+The two commonactioninfo files use a different format.
 
 A node is one clip and its timed parameters; it names the clip by an index
 into the chart's second string table (strings[1]), which holds .paa paths
@@ -247,6 +248,9 @@ NODE_ARR_ATTRS = ["frame_tags", "animation_speeds", "move_speeds", "ai_move_spee
                   "just_time_frame_tags"]
 NODE_ARR_SIZES = [LAYOUTS[n].size for n in NODE_ARR_LAYOUTS]
 NODE_ARRAYS = len(NODE_ARR_LAYOUTS)
+NODE_ARRAY_LAYOUTS = tuple(LAYOUTS[n] for n in NODE_ARR_LAYOUTS)
+COMPACT_ARRAY_LAYOUTS = tuple(_L(n, 0xA4) if n == "AiMoveSpeedInfo" else LAYOUTS[n]
+                              for n in NODE_ARR_LAYOUTS)
 assert NODE_ARR_SIZES == [12, 16, 0x68, 0x94, 24, 36, 12, 96, 12, 12, 16]
 NO_FRAME_TAG = 0x22         # Branch.frame_tag meaning "no window" (cmp r14b,22h at 0x25155BA)
 # the ten string tables, by content (the game only calls them "stringTable")
@@ -449,24 +453,24 @@ class Node:
     just_time_frame_tags = property(lambda s: s.arrays[10])
 
     @classmethod
-    def parse(cls, r):
+    def parse(cls, r, layouts=NODE_ARRAY_LAYOUTS):
         n = cls()
         n.header = Rec.parse(LAYOUTS["AnimationInfoData"], r.raw(0xA8))
         h = n.header
-        for i in range(NODE_ARRAYS):
-            n.arrays[i] = r.recs(LAYOUTS[NODE_ARR_LAYOUTS[i]], h._v[h._L.index["arr%d_count" % i]])
+        for i, layout in enumerate(layouts):
+            n.arrays[i] = r.recs(layout, h._v[h._L.index["arr%d_count" % i]])
         n.frame_event_instances = r.recs(LAYOUTS["FrameEventInstance"], r.u8())
         return n
 
-    def pack(self, out):
+    def pack(self, out, layouts=NODE_ARRAY_LAYOUTS):
         h = Rec(self.header._L, self.header._v)
         off = 0
-        for i in range(NODE_ARRAYS):
+        for i, layout in enumerate(layouts):
             if len(self.arrays[i]) > 255:
                 raise ValueError("node array %d has more than 255 records" % i)
             h._v[h._L.index["arr%d_count" % i]] = len(self.arrays[i])
             h._v[h._L.index["arr%d_offset" % i]] = off
-            off += len(self.arrays[i]) * NODE_ARR_SIZES[i]
+            off += len(self.arrays[i]) * layout.size
         out.append(h.pack())
         for i in range(NODE_ARRAYS):
             for rec in self.arrays[i]:
@@ -482,6 +486,7 @@ class Chart:
     """A whole .paac file ("ActionChartPackage").  Attribute order is the file order."""
 
     def __init__(self):
+        self.compact_layout = False       # newer layout without the empty reflection block
         self.nodes = []                   # [Node]; u32 count first
         self.list64 = []                  # u64 list   (ctx+0x248)
         self.list32a = []                 # u32 list   (ctx+0x258)
@@ -516,13 +521,32 @@ class Chart:
     def parse(cls, data, trace=None):
         """Parse a chart.  `trace`, if a list, receives (section_name, end_offset) after every
         section so a checker can compare them with the positions the game's own reader reaches."""
-        r = _Reader(bytes(data))
+        data = bytes(data)
+        # There is no version tag in a PAAC. Require a complete parse; a
+        # prefix can be identical until an AiMoveSpeedInfo or CountInfo.
+        start = len(trace) if trace is not None else 0
+        try:
+            return cls._parse(data, trace, compact=False)
+        except ParseError as older:
+            if trace is not None:
+                del trace[start:]
+            try:
+                return cls._parse(data, trace, compact=True)
+            except ParseError as newer:
+                raise ParseError(f"unreadable PAAC (older layout: {older}; newer layout: {newer})") from None
+
+    @classmethod
+    def _parse(cls, data, trace, compact):
+        r = _Reader(data)
         c = cls()
+        c.compact_layout = compact
+        layouts = COMPACT_ARRAY_LAYOUTS if compact else NODE_ARRAY_LAYOUTS
         mark = (lambda name: trace.append((name, r.p))) if trace is not None else (lambda name: None)
         n = r.u32()
+        r.need(n * 0xA9)
         c.nodes = []
         for _ in range(n):
-            c.nodes.append(Node.parse(r))
+            c.nodes.append(Node.parse(r, layouts))
             mark("node")
         c.list64 = r.words(r.u32(), "Q")
         c.list32a = r.words(r.u32(), "I")
@@ -545,10 +569,11 @@ class Chart:
         c.is_end_behavior = r.u8()
         c.is_npc_schedule = r.u8()
         mark("scalars")
-        # 0x2591840: u16 name count + ten u16 element counts; every shipped chart has all zero
-        if r.u16() or any(r.u16() for _ in range(10)):
-            raise ParseError("reflection stub (0x278B300) is non-empty; its element readers are not decoded")
-        mark("stub")
+        if not compact:
+            # The older layout placed an empty reflection block before CountInfo.
+            if r.raw(22) != bytes(22):
+                raise ParseError("reflection stub (0x278B300) is non-empty; its element readers are not decoded")
+            mark("stub")
         n_hash, n_sock, n_inc, n_act, n_rec12 = (r.u16() for _ in range(5))     # "CountInfo"
         if n_sock > 255 or n_hash > 255 or n_inc > 255:
             raise ParseError("count above 255 in the 10 byte CountInfo block")
@@ -597,9 +622,10 @@ class Chart:
     # ---- pack -------------------------------------------------------------------------------
     def pack(self):
         out = []
+        layouts = COMPACT_ARRAY_LAYOUTS if self.compact_layout else NODE_ARRAY_LAYOUTS
         _w(out, "I", len(self.nodes))
         for nd in self.nodes:
-            nd.pack(out)
+            nd.pack(out, layouts)
         _w(out, "I", len(self.list64))
         _words(out, "Q", self.list64)
         for lst in (self.list32a, self.list32b):
@@ -612,7 +638,8 @@ class Chart:
         _w(out, "I", self.unk_284)
         _w(out, "f", self.unk_278_f)
         _w(out, "BB", self.is_end_behavior, self.is_npc_schedule)
-        out.append(b"\0" * 22)
+        if not self.compact_layout:
+            out.append(bytes(22))
         for v in (len(self.hash_list), len(self.default_sockets), len(self.include_names), len(self.actions),
                   len(self.action_rec12)):
             _w(out, "H", v)

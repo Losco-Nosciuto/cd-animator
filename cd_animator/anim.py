@@ -110,12 +110,12 @@ def _length(action):
     return int(action.frame_end) if action and action.use_frame_range else 0
 
 
-def import_clip(context, obj, path, layer=True):
+def import_clip(context, obj, path, layer=True, activate=True):
     """Load the clip at `path` onto armature `obj` as a new action and make
     it the active one. With `layer`, a facial clip on an armature playing a
     body clip goes on the face layer instead, and a body clip moves an
-    active facial clip there (module docstring). Returns (action,
-    unknown_hashes)."""
+    active facial clip there (module docstring). With activate=False, only
+    create the standalone action. Returns (action, unknown_hashes)."""
     with open(path, "rb") as f:
         data = f.read()
     _container, td = paa_codec.decode_file(data)
@@ -126,13 +126,14 @@ def import_clip(context, obj, path, layer=True):
     action = bpy.data.actions.new(name)
     action.use_fake_user = True
     slot = action.slots.new(id_type="OBJECT", name=obj.name)
-    layer = action.layers.new("Layer")
+    action_layer = action.layers.new("Layer")
     # The strip's own channelbag(ensure=True), as anim_utils only gained an
     # ensure function in Blender 5.0.
-    bag = layer.strips.new(type="KEYFRAME").channelbag(slot, ensure=True)
+    bag = action_layer.strips.new(type="KEYFRAME").channelbag(slot, ensure=True)
 
     unknown = []
     blocks = []
+    written = {}
     face = face_bones(obj)
     known = [names.get(bt.name_hash) for bt in td.bones]
     face_only = bool(face) and any(known) and all(n in face for n in known if n)
@@ -152,7 +153,15 @@ def import_clip(context, obj, path, layer=True):
         axis = obj.data.bones[bone_name]["cd_axis"]
         base = f'pose.bones["{bone_name}"]'
         step = frame_step(bt.kind)
+        have = written.setdefault(bone_name, set())
 
+        # Some shipped clips hold two blocks for one bone (a full copy and a
+        # rotation/position-only duplicate, or two copies with different tiny
+        # offsets). Blender can only hold one channel per path and index, so
+        # write each channel from the first block that has it. Blocks and
+        # their counts stay in cd_blocks so export can keep the template's
+        # order. A duplicate block with no new channel still gets its sign
+        # list read from its own keys.
         if bt.rot_keys:
             frames = [k.frame * step for k in bt.rot_keys]
             quats = [convert.key_to_basis(axis, (k.x, k.y, k.z, k.w), (0.0, 0.0, 0.0))[0]
@@ -166,22 +175,28 @@ def import_clip(context, obj, path, layer=True):
                 if quats[i - 1].dot(quats[i]) < 0.0:
                     quats[i].negate()
                     block["neg"].append(frames[i])
-            for i in range(4):
-                fc = new_fcurve(bag, base + ".rotation_quaternion", i, bone_name)
-                _fill(fc, frames, [q[i] for q in quats])
+            if "rot" not in have:
+                for i in range(4):
+                    fc = new_fcurve(bag, base + ".rotation_quaternion", i, bone_name)
+                    _fill(fc, frames, [q[i] for q in quats])
+                have.add("rot")
         if bt.pos_keys:
             frames = [k.frame * step for k in bt.pos_keys]
             locs = [convert.key_to_basis(axis, (0.0, 0.0, 0.0, 1.0), (k.x, k.y, k.z))[1]
                     for k in bt.pos_keys]
-            for i in range(3):
-                fc = new_fcurve(bag, base + ".location", i, bone_name)
-                _fill(fc, frames, [v[i] for v in locs])
+            if "pos" not in have:
+                for i in range(3):
+                    fc = new_fcurve(bag, base + ".location", i, bone_name)
+                    _fill(fc, frames, [v[i] for v in locs])
+                have.add("pos")
         if bt.scale_keys:
             frames = [k.frame * step for k in bt.scale_keys]
             sizes = [convert.scale_to_basis(axis, (k.x, k.y, k.z)) for k in bt.scale_keys]
-            for i in range(3):
-                fc = new_fcurve(bag, base + ".scale", i, bone_name)
-                _fill(fc, frames, [v[i] for v in sizes])
+            if "scale" not in have:
+                for i in range(3):
+                    fc = new_fcurve(bag, base + ".scale", i, bone_name)
+                    _fill(fc, frames, [v[i] for v in sizes])
+                have.add("scale")
 
     last = round(td.lead.duration * FPS)
     action.use_frame_range = True
@@ -201,6 +216,15 @@ def import_clip(context, obj, path, layer=True):
         with open(metabin, "rb") as f:
             meta.load(action, f.read())
 
+    if activate:
+        activate_clip(context, obj, action, layer=layer)
+    return action, unknown
+
+
+def activate_clip(context, obj, action, layer=True):
+    """Preview a previously imported action using the normal importer setup."""
+    slot = next(s for s in action.slots if s.target_id_type == "OBJECT")
+    face_only = action.get("cd_face") is True
     reset_pose(obj)
     ad = obj.animation_data or obj.animation_data_create()
     current = ad.action
@@ -226,7 +250,6 @@ def import_clip(context, obj, path, layer=True):
         chains.bake(context, obj, 0, end)
     # Cloth simulates from the clip's first frame as it plays (cloth.py).
     cloth.set_range(obj, 0, end)
-    return action, unknown
 
 
 def first_pose(obj, path):

@@ -329,6 +329,91 @@ def read_track_data(t: bytes, flags: int, lod: bool = False) -> TrackData:
     return TrackData(lead, bones, lod)
 
 
+def read_track_headers(data: bytes):
+    """Header, declared skeleton and [(bone hash, key count)] without decoding keys.
+
+    Use this for compatibility scans: only the lead and block counts are read.
+    The full data still has to reach its declared end and match its key-byte total.
+    """
+    header, pos = read_header(data)
+    t, end = data, len(data)
+
+    def take(fmt):
+        nonlocal pos
+        size = struct.calcsize("<" + fmt)
+        if pos + size > end:
+            raise ValueError("truncated clip header at 0x%X" % pos)
+        value, = struct.unpack_from("<" + fmt, t, pos)
+        pos += size
+        return value
+
+    flags = header.flags
+    for flag in (FLAG_REC1, FLAG_REC2):
+        if flags & flag:
+            pos += 40
+            if pos > end:
+                raise ValueError("truncated transform in clip header")
+    if flags & FLAG_REF:
+        pos += 4
+        if pos > end:
+            raise ValueError("truncated reference scale in clip header")
+    skeleton = None
+    if flags & FLAG_SKELETON:
+        if pos >= end:
+            raise ValueError("truncated skeleton name in clip header")
+        length = t[pos]
+        pos += 1
+        if pos + length > end:
+            raise ValueError("truncated skeleton name in clip header")
+        skeleton = bytes(t[pos:pos + length])
+        pos += length
+    take("f")  # duration
+    if flags & FLAG_KINDS:
+        slots = take("H")
+        if slots > 64:
+            raise ValueError("unreasonable block-kind count %d" % slots)
+        counts = [take("H") for _ in range(slots)]
+        kinds = [kind for kind, count in enumerate(counts) for _ in range(count)]
+    else:
+        half, flt = take("H"), take("H")
+        kinds = [KIND_HALF] * half + [KIND_FLOAT] * flt
+    total = take("I")
+    tracks = []
+    key_bytes = 0
+    for kind in kinds:
+        if kind == KIND_I8:
+            h = take("I")
+            sn = take("B"); pos += 4 * sn
+            rn = take("B"); pos += 5 * rn
+            pn = take("B"); pos += 4 * pn
+            key_bytes += 4 * sn + 5 * rn + 4 * pn
+            tracks.append((h, sn + rn + pn))
+        elif kind in (KIND_HALF, KIND_FLOAT):
+            h = take("I")
+            sn = take("H")
+            if pos + 8 * sn > end:
+                raise ValueError("truncated scale keys at 0x%X" % pos)
+            pos += 8 * sn
+            rn = take("H")
+            if pos + 10 * rn > end:
+                raise ValueError("truncated rotation keys at 0x%X" % pos)
+            pos += 10 * rn
+            pn = take("H")
+            step = 16 if kind == KIND_FLOAT else 8
+            if pos + step * pn > end:
+                raise ValueError("truncated position keys at 0x%X" % pos)
+            pos += step * pn
+            key_bytes += 8 * sn + 10 * rn + step * pn
+            tracks.append((h, sn + rn + pn))
+        else:
+            raise ValueError("blocks of key kind %d, which no known clip uses" % kind)
+    if pos != end:
+        raise ValueError("%d bytes left after %d blocks" % (end - pos, len(kinds)))
+    if key_bytes != total:
+        raise ValueError("lead says %d key bytes, blocks hold %d" % (total, key_bytes))
+    return header, skeleton, tracks
+
+
 def _q8(v, scale):
     r = int(round(v * scale))
     return max(-128, min(127, r))

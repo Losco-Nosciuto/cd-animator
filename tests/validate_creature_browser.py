@@ -1,0 +1,276 @@
+"""Run with blender -b --factory-startup --python-exit-code 1 --python this_file.py."""
+
+import importlib.util
+import struct
+import sys
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import bpy
+
+
+ROOT = Path(__file__).resolve().parents[1] / "cd_animator"
+spec = importlib.util.spec_from_file_location("cd_animator", ROOT / "__init__.py",
+                                              submodule_search_locations=[str(ROOT)])
+addon = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = addon
+spec.loader.exec_module(addon)
+
+from cd_animator import actioncharts, creatures, packs
+from cd_animator.formats import paa_codec, paac, staticinfo
+
+
+def staticinfo_formats():
+    name = "Animal_Test_123".encode()
+    key = 801
+    header = struct.pack("<HII", 1, key, 0)
+    for data in (struct.pack("<II", key, len(name)) + name,
+                 struct.pack("<I", len(name)) + name + struct.pack("<I", key)):
+        row, = staticinfo.read_records(header, data)
+        assert (row.key, row.name, row.data) == (key, name.decode(), data)
+        assert staticinfo.record_key(data) == key
+        assert staticinfo.read_table(header, data) == [(key, data)]
+    data = struct.pack("<I", key) + b"record payload"
+    header = struct.pack("<HII", 1, key, len(name)) + name + struct.pack("<II", 0, len(data))
+    row, = staticinfo.read_records(header, data)
+    assert (row.key, row.name, row.data, row.named_header) == (key, name.decode(), data, True)
+    try:
+        staticinfo.read_records(header, data[:-1])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("truncated StaticInfo record was accepted")
+
+
+def chart(animation=None, includes=(), blend=None, compact=False):
+    doc = paac.Chart()
+    doc.compact_layout = compact
+    doc.strings[0] = list(includes)
+    doc.include_names = list(range(len(includes)))
+    node = paac.Node()
+    node.header.anim_index_a = node.header.anim_index = 0 if animation else 0xFFFF
+    node.header.blend_index_a = 0 if blend else 0xFFFF
+    node.header.blend_index_b = 0xFFFF
+    doc.nodes = [node]
+    doc.strings[1] = [animation] if animation else []
+    doc.strings[5] = [blend] if blend else []
+    layouts = paac.COMPACT_ARRAY_LAYOUTS if compact else paac.NODE_ARRAY_LAYOUTS
+    node.ai_move_speeds.append(paac.Rec(layouts[3]))
+    return doc
+
+
+def chart_formats_and_graph():
+    for compact in (False, True):
+        data = chart("a/idle.paa", compact=compact).pack()
+        doc = paac.Chart.parse(data)
+        assert doc.compact_layout == compact and doc.pack() == data
+        assert len(doc.nodes[0].ai_move_speeds[0].pack()) == (0xA4 if compact else 0x94)
+    root = actioncharts.chart_path("a/root")
+    nested = actioncharts.chart_path("a/nested")
+    malformed = actioncharts.chart_path("a/malformed")
+    blend = actioncharts.BLENDS + "a/walk.motionblending"
+    broken_blend = actioncharts.BLENDS + "a/broken.motionblending"
+    data = {
+        root: chart("A\\Idle.paa", ("A\\Nested", "a/malformed", "a/missing"), blend, compact=True).pack(),
+        nested: chart("b/idle.paa", ("a/root",), broken_blend).pack(),
+        malformed: b"bad",
+        blend: b"blend",
+        broken_blend: b"broken",
+        packs.MOTION + "a/idle.paa": b"",
+        packs.MOTION + "b/idle.paa": b"",
+    }
+
+    def parse_blend(content):
+        if content == b"broken":
+            raise ValueError("fixture cannot be decoded")
+        return SimpleNamespace(root=SimpleNamespace(values={
+            "_animationFileNames": [b"A\\idle.paa", b"a/missing.paa"],
+        }))
+
+    with patch.object(actioncharts, "game_bytes", side_effect=lambda _, path: data[path]), \
+            patch.object(creatures.motionblend, "parse", side_effect=parse_blend):
+        result = creatures.resolve_animations(SimpleNamespace(by_path=data), (root,))
+    assert result.clips == {"a/idle": (root, blend), "b/idle": (nested,)}
+    assert result.direct == ("a/idle",) and result.inherited == ("b/idle",)
+    assert result.raw_total == 2 and not result.rejected
+    for message in ("Circular chart", "Unreadable action chart", "Missing action chart",
+                    "Missing or invalid animation", "Unreadable motion blend"):
+        assert any(issue.startswith(message) for issue in result.issues), result.issues
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "old.paac"
+        path.write_bytes(chart().pack())
+        try:
+            actioncharts._parse_file(path, root, chart(compact=True))
+        except actioncharts.ChartError:
+            pass
+        else:
+            raise AssertionError("an incompatible loader override was accepted")
+
+
+def game_metadata(idx):
+    examples = (
+        ("Owl", 30060, "m0003_00_eagle", "CD_Common_BigBird"),
+        ("Eagle", 30050, "m0003_00_eagle", "CD_Common_BigBird"),
+        ("Condor", 31415, "m0003_00_eagle", "CD_Common_BigBird"),
+        ("Wolf", 30018, "m0011_00_dog", "CD_M0002_Wolf"),
+        ("Fox", 30046, "m0011_00_dog", "CD_M0002_Fox"),
+        ("Parrot", 30082, "m0003_00_crow", "CD_Common_Bird"),
+        ("Crow", 30029, "m0003_00_crow", "CD_Common_Bird"),
+    )
+    catalog = creatures.catalog(idx)
+    assert creatures.catalog(idx) is catalog
+    for animal, key, rig, package in examples:
+        matches = catalog.search(f"animal_{animal}_wild_{key}")
+        assert any(row.source == packs.BASE for row in matches)
+        for row in matches:
+            details = catalog.details(row)
+            assert row.key == key and details.model.skeleton.endswith("/" + rig)
+            assert package in dict(details.packages)
+            assert details.model.parts and all(mesh + ".pac" in idx.by_path for _, mesh in details.model.parts)
+            refs = catalog.animations(details)
+            assert refs.clips and not refs.issues, (animal, refs.issues)
+            assert set(refs.clips).isdisjoint(catalog.candidates(details))
+            assert len(refs.clips) + len(refs.rejected) == refs.raw_total
+            assert len(refs.direct) + len(refs.inherited) == len(refs.clips)
+        print(f"{animal}: {key}, {rig}, {package}, {len(refs.clips)} compatible of {refs.raw_total} references "
+              f"({len(refs.direct)} direct, {len(refs.inherited)} inherited)")
+    fox = catalog.details(catalog.records[(packs.BASE, 1004065)])
+    assert fox.appearance.endswith("m0002_00_fox_0001_00005")
+    refs = catalog.animations(fox)
+    statuses = [check.status for check in refs.rejected.values()]
+    assert refs.raw_total == 5622 and len(refs.clips) == 335
+    assert len(refs.direct) == 142 and len(refs.inherited) == 193
+    assert statuses.count("rejected") == 5279 and statuses.count("empty") == 8
+    assert not any(name.startswith("1_pc/") for name in refs.clips)
+    assert any("cd_fox" in name for name in refs.clips)
+    assert any("/m0002_00_dog/" in name for name in refs.clips)
+    assert sum("fox" in name for name in refs.clips) == 30
+    assert "1_pc/1_phm/cd_phm_sword_00_01_add_stand_idle_000" in refs.rejected
+    assert "1_pc/1_phm/01_npc/cd_phm_adult_00_00_add_nor_std_hello_00" in refs.rejected
+    assert any(name.endswith("cd_fox_basic_00_00_add_std_tail_00") for name in refs.inherited)
+    print("Fox 30051 rig validation:", refs.raw_total, "references ->", len(refs.clips), "compatible,",
+          len(refs.rejected), "excluded (humanoid clips included)")
+    assert all(r.name == "Animal_Eagle_Wild_30050" for r in catalog.search("30050"))
+    assert {r.key for r in catalog.search("Animal_Fox_Wild_30050")} == {1004064}
+    print("Exact key 30050 and fox record 1004064 remain separate")
+
+    charts = actioncharts.chart_paths(idx)
+    unreadable = []
+    for path in charts:
+        data = actioncharts.game_bytes(idx, path)
+        try:
+            parsed = paac.Chart.parse(data)
+        except paac.ParseError:
+            unreadable.append(path)
+            continue
+        assert parsed.pack() == data, path
+    assert all("/description/commonactioninfo" in path for path in unreadable), unreadable
+    print(f"PAAC byte-identical round trips: {len(charts) - len(unreadable)}/{len(charts)}; "
+          f"unsupported: {', '.join(path.rsplit('/', 1)[-1] for path in unreadable)}")
+    return catalog
+
+
+def game_operators(idx, catalog):
+    from cd_animator import batch, creature_browser
+    folder = "2_mon/m0003_00_bird/m0003_00_eagle/00_mon"
+    primary = folder + "/cd_eagle_basic_00_00_nor_std_idle_00"
+    other = folder + "/cd_eagle_basic_00_00_nor_std_idle_01"
+    third = folder + "/cd_eagle_basic_00_00_nor_std_idle_03"
+    assert all(name in idx.clips for name in (primary, other, third))
+    rig = "character/model/2_mon/m0003_00_bird/m0003_00_eagle/m0003_00_eagle"
+    assert bpy.ops.cd_animator.game_skeleton(skeleton=rig) == {"FINISHED"}
+    assert bpy.ops.cd_animator.game_clip(clip=primary, voice=False) == {"FINISHED"}
+    assert bpy.context.object.animation_data.action is not None
+
+    owl = catalog.details(catalog.records[(packs.BASE, 30060)])
+    assert bpy.ops.cd_animator.game_character(character=owl.appearance, clip=primary,
+                                              textures=False, cloth=False, sway=False, voice=False) == {"FINISHED"}
+    assert any(o.type == "MESH" for o in bpy.context.object.children)
+    clips_prop = "\n".join((third, other))
+    assert bpy.ops.cd_animator.game_character(character=owl.appearance, creature_source=packs.BASE,
+                                              creature_key="30060", creature_clips=clips_prop,
+                                              textures=False, cloth=False, sway=False,
+                                              voice=False) == {"FINISHED"}
+    arm = bpy.context.object
+    assert arm["cd_record"] == "Animal_Owl_Wild_30060"
+    assert arm["cd_record_source"] == packs.BASE
+    sources = [a.get("cd_source", "") for a in bpy.data.actions]
+    assert all(any(src.endswith(name + ".paa") for src in sources) for name in (third, other))
+    fourth = next(name for name in idx.clips if name.startswith(folder + "/")
+                  and name not in (primary, other, third))
+    assert bpy.ops.cd_animator.creature_import(creature_source=packs.BASE, creature_key="30060",
+                                               clips=fourth) == {"FINISHED"}
+    assert any(a.get("cd_batch_clip") == fourth for a in bpy.data.actions)
+    count_fourth = sum(a.get("cd_batch_clip") == fourth for a in bpy.data.actions)
+    assert bpy.ops.cd_animator.creature_import(creature_source=packs.BASE, creature_key="30060",
+                                               clips=fourth) == {"FINISHED"}
+    assert sum(a.get("cd_batch_clip") == fourth for a in bpy.data.actions) == count_fourth
+    count_other = sum(a.get("cd_batch_clip") == other for a in bpy.data.actions)
+    assert bpy.ops.cd_animator.creature_import(creature_source=packs.BASE, creature_key="30060",
+                                               clips=other) == {"FINISHED"}
+    assert sum(a.get("cd_batch_clip") == other for a in bpy.data.actions) == count_other
+    assert paa_codec.decode_file(actioncharts.game_bytes(idx, packs.MOTION + third + ".paa"))[1].bones
+
+    listing = bpy.data.texts.new("Creature regression list")
+    listing.write(owl.appearance + "\n")
+    assert bpy.ops.cd_animator.game_characters(text=listing.name, textures=False,
+                                               cloth=False, sway=False, voice=False) == {"FINISHED"}
+    horse_rig = "character/model/4_riding/r0002_00_fourfeet/r0002_00_horse/r0002_00_horse"
+    duplicate_clip = "4_riding/cd_r0002_00_fourfeet/cd_r0002_00_horse/cd_rd_prh_basic_00_00_abn_dam_05_00"
+    assert bpy.ops.cd_animator.game_skeleton(skeleton=horse_rig) == {"FINISHED"}
+    assert bpy.ops.cd_animator.game_clip(clip=duplicate_clip, voice=False) == {"FINISHED"}
+    action = bpy.context.object.animation_data.action
+    template_blocks = __import__("json").loads(action["cd_blocks"])
+    assert sum(b["name"] in ("B_Add_Tail_000", "B_Add_Tail_001", "B_Add_Tail_002")
+               for b in template_blocks) == 6
+    print("Duplicate track blocks imported once per channel: Alpine Ibex/horse damage clip")
+    assert bpy.ops.cd_animator.creature_browser.get_rna_type().identifier.endswith("_creature_browser")
+    assert bpy.ops.cd_animator.creature_selection.get_rna_type().identifier.endswith("_creature_selection")
+    assert bpy.ops.cd_animator.creature_import.get_rna_type().identifier.endswith("_creature_import")
+    assert not hasattr(batch, "CDANIM_OT_batch_game_clips")
+    try:
+        bpy.ops.cd_animator.batch_game_clips.get_rna_type()
+    except (KeyError, RuntimeError):
+        pass
+    else:
+        raise AssertionError("the old batch popup operator is still registered")
+    assert creature_browser.CDANIM_PG_creature_browser_row.bl_rna.properties.get("chosen") is not None
+    rows = [SimpleNamespace(path="d1", kind="Direct", chosen=False),
+            SimpleNamespace(path="d2", kind="Direct", chosen=False),
+            SimpleNamespace(path="i1", kind="Inherited", chosen=True),
+            SimpleNamespace(path="c1", kind="Candidate", chosen=False)]
+    fake = SimpleNamespace(clips=rows, _choices={"old": True})
+    creature_browser.apply_selection(fake, "DIRECT")
+    assert [r.chosen for r in rows] == [True, True, False, False]
+    assert set(fake._choices) == {"d1", "d2", "i1", "c1"}
+    creature_browser.apply_selection(fake, "INHERITED")
+    assert [r.chosen for r in rows] == [False, False, True, False]
+    creature_browser.apply_selection(fake, "INVERT")
+    assert [r.chosen for r in rows] == [True, True, False, True]
+    creature_browser.apply_selection(fake, "DESELECT")
+    assert not any(r.chosen for r in rows)
+    creature_browser.apply_selection(fake, "SELECT")
+    assert all(r.chosen for r in rows)
+    checked_fake = SimpleNamespace(clips=[SimpleNamespace(path="first", chosen=False),
+                                          SimpleNamespace(path="second", chosen=True)], _choices={})
+    assert creature_browser.import_paths(checked_fake) == ["second"]
+    fallback_fake = SimpleNamespace(clips=[SimpleNamespace(path="first", chosen=False)], _choices={})
+    assert creature_browser.import_paths(fallback_fake) == ["first"]
+    gc = bpy.ops.cd_animator.game_character.get_rna_type()
+    assert all(gc.properties.get(name) is not None for name in
+               ("level", "textures", "proportions", "gear", "cloth", "sway", "voice", "creature_clips"))
+
+
+addon.register()
+try:
+    staticinfo_formats()
+    chart_formats_and_graph()
+    idx = packs.index()
+    catalog = game_metadata(idx)
+    with tempfile.TemporaryDirectory(prefix="cdanim-cache-") as cache, patch.object(packs, "cache_root", return_value=cache):
+        game_operators(idx, catalog)
+    print("Creature Browser validation passed")
+finally:
+    addon.unregister()

@@ -11,15 +11,15 @@ from bpy.types import AddonPreferences, Operator, OperatorFileListElement, UILis
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 from mathutils import Matrix
 
-from . import (actioncharts, anim, chains, clip, cloth, convert, export, ik, ingame, mesh, meta, mocap, packs,
-               retarget, skeleton, sounds, sway, voice)
+from . import (actioncharts, anim, chains, clip, cloth, convert, creature_browser, creatures, export, ik,
+               ingame, mesh, meta, mocap, packs, retarget, skeleton, sounds, sway, voice)
 from .formats import material, pac, paa_codec
 from .formats import sockets as sockets_format
 
 bl_info = {
     "name": "CD Animator",
     "author": "Seth",
-    "version": (0, 41, 4),
+    "version": (0, 45, 1),
     "blender": (4, 4, 0),
     "location": "File > Import",
     "description": "Import Crimson Desert skeletons, meshes and animation clips, and export clips with their LOD and metadata",
@@ -678,7 +678,7 @@ def _character_face_names(self, context, edit_text):
         return []
 
 
-def _build_character(op, context, idx, text, clip=""):
+def _build_character(op, context, idx, text, clip="", record=None, description=None):
     """Build character `text` (a name the character search accepts) with
     the options on `op` (level, textures, proportions, gear), and put clip `clip`
     on it when given. Returns (armature, meshes placed, [(level, message)]);
@@ -686,7 +686,7 @@ def _build_character(op, context, idx, text, clip=""):
     character cannot be built at all."""
     name = packs.resolve(idx.appearances, text, "character", prefix=packs.APPEARANCE, ext=".app_xml")
     ch = packs.character(idx, name)
-    gear = packs.gear(idx, name)
+    gear = packs.gear(idx, name, row=record.row if record else None)
     items = _gear_parts(idx, gear) if gear and op.gear != "NONE" else []
     # A playable character's look is its gear. Anyone else keeps the
     # outfit of its appearance and gets only the weapons and props; their
@@ -697,7 +697,13 @@ def _build_character(op, context, idx, text, clip=""):
     arm, _odd = skeleton.build_armature(context, packs.fetch_skeleton(idx, ch.skeleton), variation=varied)
     arm["cd_game_path"] = ch.skeleton
     arm["cd_character"] = name
-    if gear:
+    if record:
+        arm["cd_record"] = record.name
+        arm["cd_record_key"] = str(record.key)
+        arm["cd_record_source"] = record.source
+        if description:
+            arm["cd_description"] = description.rsplit("/", 1)[-1].removesuffix(".xml")
+    elif gear:
         arm["cd_record"] = gear.record
         if gear.description:
             arm["cd_description"] = gear.description
@@ -950,7 +956,10 @@ class CDANIM_OT_game_character(Operator):
     clip: StringProperty(
         name="Clip", options={"TEXTEDIT_UPDATE"}, update=_list_clips, default="",
         description="A clip to play on the character, optional. The list below holds the clips made for "
-        "the character's skeleton, the closest to the words typed here first")
+                    "the character's skeleton, the closest to the words typed here first")
+    creature_source: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
+    creature_key: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
+    creature_clips: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
     clips: CollectionProperty(**_CLIP_LIST)
     picked: IntProperty(**_CLIP_PICKED)
     face: StringProperty(
@@ -968,15 +977,24 @@ class CDANIM_OT_game_character(Operator):
     def invoke(self, context, event):
         if not _open_index(self, context):
             return {"CANCELLED"}
-        _list_clips(self, context)
+        if not self.creature_source:
+            _list_clips(self, context)
         return context.window_manager.invoke_props_dialog(self, width=560)
 
     def draw(self, context):
         self.layout.use_property_split = True
-        self.layout.prop(self, "character")
-        _draw_character_skeleton(self.layout, context, self.character)
-        _draw_clip_field(self, self.layout, context)
-        for name in ("face", "level", "textures", "proportions", "gear", "cloth", "sway", "voice"):
+        if self.creature_source:
+            self.layout.label(text=f"Character: {self.character.rsplit('/', 1)[-1]}",
+                              icon="OUTLINER_OB_ARMATURE")
+            count = sum(bool(line.strip()) for line in self.creature_clips.splitlines())
+            self.layout.label(text=f"Animations from Creature Browser: {count:,}", icon="ACTION")
+            self.layout.separator()
+        else:
+            self.layout.prop(self, "character")
+            _draw_character_skeleton(self.layout, context, self.character)
+            _draw_clip_field(self, self.layout, context)
+            self.layout.prop(self, "face")
+        for name in ("level", "textures", "proportions", "gear", "cloth", "sway", "voice"):
             self.layout.prop(self, name)
 
     def execute(self, context):
@@ -984,7 +1002,23 @@ class CDANIM_OT_game_character(Operator):
             bpy.ops.object.mode_set(mode="OBJECT")
         try:
             idx = packs.index(context)
-            arm, placed, notes = _build_character(self, context, idx, self.character, [self.clip, self.face])
+            record = description = None
+            if self.creature_source:
+                catalog = creatures.catalog(idx)
+                record = catalog.records.get((self.creature_source, int(self.creature_key)))
+                if record is None:
+                    raise packs.PackError("The Creature Browser record is no longer available")
+                details = catalog.details(record)
+                name = packs.resolve(idx.appearances, self.character, "character",
+                                     prefix=packs.APPEARANCE, ext=".app_xml")
+                if name == details.appearance:
+                    description = details.description
+                else:
+                    record = None  # the user chose a different appearance in the import dialog
+            requested_clips = ([self.clip, self.face] if not self.creature_clips
+                               else [*self.creature_clips.splitlines(), self.face])
+            arm, placed, notes = _build_character(self, context, idx, self.character, requested_clips,
+                                                  record=record, description=description)
         except (packs.PackError, ValueError, OSError, SyntaxError) as exc:
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}
@@ -2372,6 +2406,7 @@ class CDANIM_PT_panel(bpy.types.Panel):
         col.operator(CDANIM_OT_new_clip.bl_idname, text="New clip from a template", icon="ADD")
         col.separator()
         col.label(text="From the game")
+        col.operator(creature_browser.CDANIM_OT_creature_browser.bl_idname, icon="VIEWZOOM")
         col.operator(CDANIM_OT_game_skeleton.bl_idname, text="Import skeleton", icon="ARMATURE_DATA")
         col.operator(CDANIM_OT_game_clip.bl_idname, text="Import animation", icon="ACTION")
         col.operator(CDANIM_OT_game_mesh.bl_idname, text="Import mesh", icon="MESH_DATA")
@@ -2489,7 +2524,7 @@ def _menu_import(self, context):
     self.layout.operator(CDANIM_OT_game_character.bl_idname, text="Crimson Desert character from the game")
 
 
-_classes = (CDANIM_AP_prefs, CDANIM_PG_clip, CDANIM_UL_clips, CDANIM_OT_import_pab, CDANIM_OT_import_paa, CDANIM_OT_export_paa, CDANIM_OT_new_clip,
+_classes = (*creature_browser.CLASSES, CDANIM_AP_prefs, CDANIM_PG_clip, CDANIM_UL_clips, CDANIM_OT_import_pab, CDANIM_OT_import_paa, CDANIM_OT_export_paa, CDANIM_OT_new_clip,
             CDANIM_OT_game_skeleton, CDANIM_OT_game_clip, CDANIM_OT_game_new_clip, CDANIM_OT_game_mesh, CDANIM_OT_import_pac, CDANIM_OT_game_character, CDANIM_OT_game_characters, CDANIM_OT_game_prop, CDANIM_OT_bake_chains, CDANIM_OT_ik_controls,
             CDANIM_OT_set_length, CDANIM_OT_make_loop, CDANIM_OT_end_on_idle, CDANIM_OT_event_add, CDANIM_OT_event_remove, CDANIM_UL_events, CDANIM_OT_tag_footsteps, CDANIM_OT_mocap, CDANIM_OT_retarget,
             CDANIM_OT_seat_rider, CDANIM_OT_unseat_rider, CDANIM_OT_remove_face, CDANIM_OT_send_to_game,

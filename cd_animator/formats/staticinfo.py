@@ -1,14 +1,15 @@
 """Read the game's data tables: its characters and items.
 
-A table is two files in gamedata/binarystaticinfo__/bin/ (group 0008):
-<table>.staticinfoheader is a u16 record count, then per record its u32 key
-and u32 offset into <table>.staticinfobody. A record runs from its offset to
-the next record's. Every record starts with its name, a u32 length and that
-many bytes, then its key again:
+A table is two files in gamedata/binarystaticinfo__/bin/ (group 0008).
+In the offset-only layout the header has a u16 count followed by (u32 key,
+u32 body offset) pairs. The record's name and key are in the body:
 
     05 00 00 00  4b 6c 69 66 66  01 00 00 00 ...      "Kliff", key 1
 
 Before the DLC build (1.0.0.3392) the key came first and the name after it.
+In the named-header layout, each header entry instead contains the key, a
+u32 name length, the UTF-8 name, and a u32 body offset and size. The body
+record starts with the key and has no inline name.
 
 The rest of a record is not decoded field by field; the add-on finds the
 parts it needs by their shape and checks each against the game's files.
@@ -40,17 +41,65 @@ version and the model dropped on the ground.
 """
 
 import struct
+from dataclasses import dataclass
 
 EMPTY = 0xEAC5E173      # hashlittle(b"", 0xC5EDE)
 
 
-def read_table(header, body):
-    """[(key, record bytes)] in the header's order."""
+@dataclass(frozen=True)
+class TableRecord:
+    key: int
+    name: str
+    data: bytes
+    named_header: bool = False
+
+
+def read_records(header, body):
+    """Records in header order, preserving names in either layout."""
+    if len(header) < 2:
+        raise ValueError("StaticInfo header is missing its record count")
     n = struct.unpack_from("<H", header, 0)[0]
+    if len(header) != 2 + 8 * n:
+        return _named_records(header, body, n)
     rows = [struct.unpack_from("<II", header, 2 + 8 * i) for i in range(n)]
+    if any(offset > len(body) for _, offset in rows):
+        raise ValueError("StaticInfo record starts outside its body")
     starts = sorted({o for _k, o in rows}) + [len(body)]
     end = {o: starts[i + 1] for i, o in enumerate(starts[:-1])}
-    return [(k, body[o:end[o]]) for k, o in rows]
+    records = []
+    for key, offset in rows:
+        data = body[offset:end[offset]]
+        records.append(TableRecord(key, record_name(data), data))
+    return records
+
+
+def _named_records(header, body, count):
+    records = []
+    pos = 2
+    for _ in range(count):
+        if pos + 8 > len(header):
+            raise ValueError("truncated StaticInfo record header")
+        key, length = struct.unpack_from("<II", header, pos)
+        name_at = pos + 8
+        end = name_at + length
+        if end + 8 > len(header):
+            raise ValueError("truncated StaticInfo record name or bounds")
+        name = header[name_at:end].decode("utf-8").rstrip("\0")
+        offset, size = struct.unpack_from("<II", header, end)
+        if size < 4 or offset + size > len(body):
+            raise ValueError(f"StaticInfo record {key} has invalid body bounds")
+        if struct.unpack_from("<I", body, offset)[0] != key:
+            raise ValueError(f"StaticInfo record {key} disagrees with its body key")
+        records.append(TableRecord(key, name, body[offset:offset + size], named_header=True))
+        pos = end + 8
+    if pos != len(header):
+        raise ValueError("unexpected data at the end of the StaticInfo header")
+    return records
+
+
+def read_table(header, body):
+    """[(key, record bytes)] in the header's order."""
+    return [(rec.key, rec.data) for rec in read_records(header, body)]
 
 
 def _name_at(rec):
@@ -73,6 +122,23 @@ def record_name(rec):
     at = _name_at(rec)
     n = struct.unpack_from("<I", rec, at)[0]
     return rec[at + 4:at + 4 + n].split(b"\0", 1)[0].decode("utf-8", "replace") if n < 256 else ""
+
+
+def character_packages(rec, is_package, *, named_header):
+    """(lower, upper) action package hashes at the CharacterInfo package fields.
+
+    Offset-only records embed a length and name in front of these fields.
+    No value is returned for an empty or unknown package hash.
+    """
+    offset = 0x8F
+    if not named_header:
+        if len(rec) < 8:
+            return None, None
+        name_length = struct.unpack_from("<I", rec, _name_at(rec))[0]
+        offset += 4 + name_length
+    if offset + 8 > len(rec):
+        return None, None
+    return tuple(value if is_package(value) else None for value in struct.unpack_from("<II", rec, offset))
 
 
 def record_key(rec):

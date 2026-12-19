@@ -23,3 +23,27 @@ keys.local.env
 *.local.env
 .env
 .env.*
+
+# Local build outputs and test tool caches.
+*.zip
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+tests/out/
+
+# Local game assets, extracted data and Blender work files must never be committed.
+*.paz
+*.pamt
+*.paa
+*.pab
+*.pabc
+*.pac
+*.pac_xml
+*.prefab
+*.blend
+*.blend1
+*.blend2
+*.blend@
+*.dds
+*.log

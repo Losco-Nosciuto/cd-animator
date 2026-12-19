@@ -15,6 +15,7 @@ import heapq
 import os
 import re
 from dataclasses import dataclass
+from pathlib import Path
 
 import bpy
 
@@ -23,7 +24,7 @@ from .formats import paz
 GROUPS = {"0008": {"staticinfoheader", "staticinfobody"},
           "0009": {"paa", "pab", "pabc", "pac", "pac_xml", "dds", "app_xml", "prefab", "prefabdata_xml",
                    "motionblending", "xml"},
-          "0010": {"paa_metabin", "paac"}}
+          "0010": {"paa_metabin", "paac", "xml"}}
 MOTION = "character/motion/"
 MOTION_LOD = "character/motion/motion_lod__/"
 ANIMMETA = "actionchart/bin__/animmeta/"
@@ -35,6 +36,7 @@ VARIATION = "character/binary/skeletonvariation/"
 SOCKETS = "character/descriptors/socketbonedata/"
 DESCRIPTIONS = "character/descriptors/characterdescription/"
 TABLES = "gamedata/binarystaticinfo__/bin/"
+BASE = "Base"
 GAME = "Crimson Desert"
 
 
@@ -120,6 +122,7 @@ class Index:
         self._sockets = {}
         self._part_rules = {}
         self._tables = {}
+        self._table_rows = {}
         self._gear = {}
         self.stamp = _stamp(folder)
 
@@ -127,13 +130,32 @@ class Index:
         """{key: record bytes} of data table `name`, such as iteminfo, in
         the header's order (formats/staticinfo.py)."""
         if name not in self._tables:
-            from .formats import staticinfo
-            head = self.by_path.get(TABLES + name + ".staticinfoheader")
-            body = self.by_path.get(TABLES + name + ".staticinfobody")
-            if head is None or body is None:
-                raise PackError(f"no {name} table in the game")
-            self._tables[name] = dict(staticinfo.read_table(paz.read(head), paz.read(body)))
+            self._tables[name] = {key: row.data for key, row in self.table_records(name).items()}
         return self._tables[name]
+
+    def table_records(self, name, source=BASE):
+        """StaticInfo rows by real key, retaining the names stored in the header or body."""
+        key = (source, name)
+        if key not in self._table_rows:
+            from .formats import staticinfo
+            if source == BASE:
+                paths = self.by_path
+                stem = TABLES + name
+            else:
+                path = self.dlc_table_indexes()[source]
+                entries = paz.read_index(path, {"staticinfoheader", "staticinfobody"})
+                paths = {e.path.lower(): e for e in entries}
+                stem = f"{TABLES}{name}.{source}"
+            head = paths.get(stem + ".staticinfoheader")
+            body = paths.get(stem + ".staticinfobody")
+            if head is None or body is None:
+                raise PackError(f"no {name} table in {source}")
+            self._table_rows[key] = {row.key: row for row in staticinfo.read_records(paz.read(head), paz.read(body))}
+        return self._table_rows[key]
+
+    def dlc_table_indexes(self):
+        """DLC StaticInfo indexes only; no changes to asset lookup precedence."""
+        return {p.parents[1].name: p for p in _dlc_table_indexes(self.folder)}
 
     def bone_hashes(self):
         """Every bone name hash of every skeleton in the game, read once."""
@@ -150,7 +172,11 @@ class Index:
 def _other_groups(folder):
     """The pack groups GROUPS leaves out, in order."""
     return [g for g in sorted(os.listdir(folder))
-            if g not in GROUPS and os.path.isfile(os.path.join(folder, g, "0.pamt"))]
+             if g not in GROUPS and os.path.isfile(os.path.join(folder, g, "0.pamt"))]
+
+
+def _dlc_table_indexes(folder):
+    return sorted(p for p in Path(folder).glob("dlc/dlc_*/0008/0.pamt") if p.is_file())
 
 
 def _stamp(folder):
@@ -158,7 +184,8 @@ def _stamp(folder):
     rest, short enough for the cache file names built from it."""
     def mtime(g):
         return os.path.getmtime(os.path.join(folder, g, "0.pamt"))
-    return (*map(mtime, GROUPS), max(map(mtime, _other_groups(folder)), default=0.0))
+    return (*map(mtime, GROUPS), max(map(mtime, _other_groups(folder)), default=0.0),
+            *(p.stat().st_mtime for p in _dlc_table_indexes(folder)))
 
 
 _index = None
@@ -395,6 +422,7 @@ class Character:
     variations: list     # skeleton variation game paths, body first
     scale: float         # the body's CharacterScale
     socket_files: dict   # component: its prefab's socket file, for weapons
+    prefabs: list         # (appearance section, name, prefab path, prefabdata path)
 
 
 def character(idx, name):
@@ -426,17 +454,19 @@ def character(idx, name):
     # the body, the head's for the face. Later ones win where they overlap.
     variations = []
     socket_files = {}
-    for _section, prefab, _attributes in app.prefabs:
+    prefabs = []
+    for section, prefab, _attributes in app.prefabs:
         path = idx.prefabs.get(prefab.lower())
         if path:
             socket_files.update(appearance.prefab_sockets(paz.read(idx.by_path[path])))
         data = idx.prefab_data.get(prefab.lower())
+        prefabs.append((section, prefab, path, data))
         found = appearance.variation_of(paz.read(idx.by_path[data])) if data else None
         path = VARIATION + found.lower() if found else None
         if path and path in idx.by_path and path not in variations:
             variations.append(path)
     return Character(skel, [(c, m.lower()[:-4]) for c, m in meshes], skipped, missing,
-                     variations, appearance.character_scale(app), socket_files)
+                     variations, appearance.character_scale(app), socket_files, prefabs)
 
 
 def prefab(idx, name):
@@ -463,15 +493,16 @@ def _name_hash(name):
     return hashlittle(name.lower().encode("utf-8"), 0xC5EDE)
 
 
-def gear(idx, name):
+def gear(idx, name, row=None):
     """The gear of character appearance `name` (as for character()): the
-    first character record in the table that names the appearance, and the
-    prefabs of its items as worn or held. None when no record names it or
-    the record has no gear."""
-    if name in idx._gear:
+    given CharacterInfo row, or the first Base row naming the appearance,
+    and the prefabs of its items as worn or held. Returns None if no gear
+    can be resolved."""
+    if row is None and name in idx._gear:
         return idx._gear[name]
     from .formats import staticinfo
-    chars, items = idx.table("characterinfo"), idx.table("iteminfo")
+    chars = idx.table_records("characterinfo")
+    items = idx.table_records("iteminfo")
     if "prefab" not in idx._tables:
         idx._tables["prefab"] = {_name_hash(n): n for n in idx.prefabs}
         idx._tables["description"] = {_name_hash(p.rsplit("/", 1)[-1][:-4]): p.rsplit("/", 1)[-1][:-4]
@@ -482,19 +513,24 @@ def gear(idx, name):
         # The first record naming an appearance is its character: Kliff
         # before Kliff_AI and Kliff_Clone.
         first = {}
-        for rec in chars.values():
-            files = staticinfo.character_files(rec, apps.__contains__, skels.__contains__)
+        for candidate in chars.values():
+            files = staticinfo.character_files(candidate.data, apps.__contains__, skels.__contains__)
             if files:
-                first.setdefault(files[1], (rec, files[0], files[2]))
+                first.setdefault(files[1], (candidate, files[0], files[2]))
         idx._tables["record"] = first
     prefab_of = idx._tables["prefab"]
-    found = idx._tables["record"].get(_name_hash(APPEARANCE + name + ".app_xml"))
+    app_hash = _name_hash(APPEARANCE + name + ".app_xml")
+    if row is None:
+        found = idx._tables["record"].get(app_hash)
+    else:
+        files = staticinfo.character_files(row.data, lambda h: h == app_hash, idx._tables["skeleton_of"].__contains__)
+        found = (row, files[0], files[2]) if files else None
     out = None
     if found:
-        rec, description, skeleton_hash = found
+        selected, description, skeleton_hash = found
 
         def worn(key):
-            sets = staticinfo.model_sets(items[key], prefab_of.__contains__)
+            sets = staticinfo.model_sets(items[key].data, prefab_of.__contains__)
             return [prefab_of[h] for h in sets[0][1]] if sets else []
 
         # A record lists its loot the same way; the gear is the first list
@@ -502,12 +538,13 @@ def gear(idx, name):
         # man, and not only props (cd_t...) or another creature's things.
         skeleton = idx._tables["skeleton_of"][skeleton_hash]
         family = "cd_" + skeleton.rsplit("/", 1)[-1].split("_", 1)[0] + "_"
-        for _offset, keys in staticinfo.item_lists(rec, items.__contains__):
-            models = [(staticinfo.record_name(items[k]), worn(k)) for k in keys]
+        for _offset, keys in staticinfo.item_lists(selected.data, items.__contains__):
+            models = [(items[k].name, worn(k)) for k in keys]
             if any(p.startswith(family) for _n, ps in models for p in ps):
-                out = Gear(staticinfo.record_name(rec), idx._tables["description"].get(description), models)
+                out = Gear(selected.name, idx._tables["description"].get(description), models)
                 break
-    idx._gear[name] = out
+    if row is None:
+        idx._gear[name] = out
     return out
 
 

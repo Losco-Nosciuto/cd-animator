@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "cd_animator"
-version = "0.42.0"
+version = "0.45.1"
 name = "CD Animator"
 tagline = "Import and export Crimson Desert animation clips"
 maintainer = "Seth"
@@ -9,6 +9,9 @@ type = "add-on"
 blender_version_min = "4.4.0"
 license = ["SPDX:MIT"]
 tags = ["Animation", "Import-Export"]
+
+[build]
+paths_exclude_pattern = ["/tests/", "__pycache__/"]
 
 [permissions]
 files = "Reads the game's packs and writes clips for the loader"

@@ -49,8 +49,10 @@ import bisect
 import copy
 import json
 import os
+import posixpath
 import re
 import struct
+import xml.etree.ElementTree as ET
 from struct import error as struct_error
 
 from . import packs
@@ -63,6 +65,7 @@ CHARTS = "actionchart/bin__/"
 SUFFIX = ".paac"
 BLENDS = "character/binary/motionblending/"
 BLEND_SUFFIX = ".motionblending"
+PACKAGE_DESCRIPTION = "actionchart/xml/description/characteractionpackagedescription.xml"
 MOVE_CHARTS = (CHARTS + "upperaction/1_pc/1_phm/basic_upper.paac", CHARTS + "loweraction/1_pc/1_phm/basic_lower.paac")
 # A loop's key stops it in the lower chart only, whose clip shows. Each layer takes keys from its own idle, so with
 # a stop in both, a press while one layer was still busy flipped the two out of step and left the upper in its
@@ -172,6 +175,57 @@ def game_bytes(idx, path):
     return paz.read(idx.by_path[path])
 
 
+def normalized_path(path):
+    return posixpath.normpath(path.strip().replace("\\", "/").lower())
+
+
+def chart_path(name):
+    path = normalized_path(name)
+    if not path.startswith(CHARTS):
+        path = CHARTS + path
+    return path if path.endswith(SUFFIX) else path + SUFFIX
+
+
+def clip_name(path):
+    path = normalized_path(path).removeprefix(packs.MOTION)
+    return path[:-4] if path.endswith(".paa") else None
+
+
+def character_packages(idx):
+    """Character action packages from the game's XML, keyed by their case-sensitive hash."""
+    data = game_bytes(idx, PACKAGE_DESCRIPTION)
+    text = re.sub(r"<!--.*?-->", "", data.decode("utf-8-sig"), flags=re.S)
+    # Game XML uses </> for the most recently opened tag. Expand it before
+    # parsing so nested SubPackage entries stay attached to their own package.
+    stack = []
+
+    def close_tag(match):
+        tag = match[1]
+        token = match[0]
+        if tag == "/":
+            if not stack:
+                raise ChartError("unmatched closing tag in the character action package description")
+            return f"</{stack.pop()}>"
+        if tag.startswith("/"):
+            if not stack or stack.pop() != tag[1:]:
+                raise ChartError("unmatched closing tag in the character action package description")
+        elif not token.endswith("/>") and not tag.startswith(("?", "!")):
+            stack.append(tag)
+        return token
+
+    root = ET.fromstring(re.sub(r"<([^\s>]+)(?:[^>]*?)>", close_tag, text))
+    description = root if root.tag == "PackageDescription" else root.find("PackageDescription")
+    if description is None:
+        raise ChartError("no character action package description in the game XML")
+    packages = {}
+    for package in description:
+        entries = (package, *package.iterfind("SubPackage"))
+        charts = tuple((entry.get("SlotName", ""), chart_path(entry.attrib["FileName"]))
+                       for entry in entries if entry.get("FileName"))
+        packages.setdefault(_hash(package.tag), []).append((package.tag, charts))
+    return packages
+
+
 def _table(chart):
     return chart.strings[1]
 
@@ -195,13 +249,16 @@ def _parse(path, data):
 _UNREADABLE = (paac.ParseError, motionblend.FormatError, struct_error, UnicodeDecodeError, KeyError)
 
 
-def _parse_file(f, path):
+def _parse_file(f, path, game):
     """The chart or blend in the folder's file `f`. A chart sent before the
     DLC build has the old layout, which the game no longer reads."""
     with open(f, "rb") as h:
         data = h.read()
     try:
-        return _parse(path, data)
+        chart = _parse(path, data)
+        if isinstance(chart, paac.Chart) and chart.compact_layout != game.compact_layout:
+            raise paac.ParseError("the chart uses a different binary layout than the installed game")
+        return chart
     except _UNREADABLE as exc:
         raise ChartError(f"{f} was made for an older version of the game, which this one cannot read. Delete it "
                          "and send its clips again") from exc
@@ -209,7 +266,7 @@ def _parse_file(f, path):
 
 def _uses_file(idx):
     stamp = "_".join(str(int(t)) for t in idx.stamp)
-    return os.path.join(packs.cache_root(), f"clip_uses_{stamp}.json")
+    return os.path.join(packs.cache_root(), f"clip_uses_v2_{stamp}.json")
 
 
 def _all_uses(idx):
@@ -239,11 +296,11 @@ def _all_uses(idx):
         table = _table(c)
         for i, n in enumerate(c.nodes):
             k = n.header.anim_index
-            if k < len(table) and table[k].lower().endswith(".paa"):
-                clips.setdefault(table[k][:-4].lower(), []).append([p, i, owner.get(i, 0)])
+            if k < len(table) and (name := clip_name(table[k])) is not None:
+                clips.setdefault(name, []).append([p, i, owner.get(i, 0)])
             for b in {n.header.blend_index_a, n.header.blend_index_b}:
                 if b < len(c.strings[5]):
-                    name = c.strings[5][b].lower()
+                    name = normalized_path(c.strings[5][b])
                     blends[name] = blends.get(name, 0) + 1
     for p in blend_paths(idx):
         try:
@@ -251,8 +308,8 @@ def _all_uses(idx):
         except (motionblend.FormatError, struct_error, UnicodeDecodeError):
             continue
         for i, c in enumerate(b.clips):
-            if c.lower().endswith(".paa"):
-                clips.setdefault(c[:-4].lower(), []).append([p, i, None])
+            if (name := clip_name(c)) is not None:
+                clips.setdefault(name, []).append([p, i, None])
     idx._chart_uses = {"clips": clips, "blends": blends}
     try:
         with open(path, "w", encoding="utf-8") as f:
@@ -822,7 +879,7 @@ def current(idx, root, path):
     if mine and mine != _target(root, path) and _by_name(idx).get(chart_name(path)) != path:
         mine = None   # a file of that name, but not this one's
     if mine:
-        chart = _parse_file(mine, path)
+        chart = _parse_file(mine, path, game)
         n, g = _size(chart), _size(game)
         if n < g or n != g and isinstance(chart, _Blend):
             raise ChartError(f"{mine} does not match the game's {chart_name(path)}; it was not made from this "
@@ -903,18 +960,18 @@ def take_out(idx, root, clip):
         return rewritten, deleted
     leaf = clip.rsplit("/", 1)[-1].lower() + ".paa"
     for f, path in list(_ours(idx, root)):
-        try:
-            chart = _parse_file(f, path)
-        except ChartError:
-            continue   # stale() names it
         game_data = game_bytes(idx, path)
-        if isinstance(chart, _Blend):
+        try:
             game = _parse(path, game_data)
+            chart = _parse_file(f, path, game)
+        except (ChartError, *_UNREADABLE):
+            continue   # stale() names it
+        if isinstance(chart, _Blend):
             named = {s[:-4] for s in _clips_of(chart) if s.rsplit("/", 1)[-1].lower() == leaf}
             if not [i for c in sorted(named) for i in unpoint(chart, game, c)]:
                 continue
         elif path == FACIAL_CHART:
-            key = face_key(paac.Chart.parse(game_data), clip)
+            key = face_key(game, clip)
             if not chart.find_action(key):
                 continue
             chart = face_chart(chart, game_data, key)
@@ -946,10 +1003,11 @@ def in_folder(idx, root):
         if path == FACIAL_CHART:
             continue   # its added actions copy the game's faces, and name no new clip
         try:
-            chart = _parse_file(f, path)
-        except ChartError:
+            game = _parse(path, game_bytes(idx, path))
+            chart = _parse_file(f, path, game)
+        except (ChartError, *_UNREADABLE):
             continue   # stale() names it
-        out.append((f, pointed(chart, _parse(path, game_bytes(idx, path)))))
+        out.append((f, pointed(chart, game)))
     return out
 
 
@@ -962,7 +1020,8 @@ def stale(idx, root):
     out = []
     for f, path in _ours(idx, root):
         try:
-            _parse_file(f, path)
-        except ChartError:
+            game = _parse(path, game_bytes(idx, path))
+            _parse_file(f, path, game)
+        except (ChartError, *_UNREADABLE):
             out.append(f)
     return out
