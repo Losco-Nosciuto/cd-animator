@@ -11,7 +11,7 @@ from bpy.types import AddonPreferences, Operator, OperatorFileListElement, UILis
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 from mathutils import Matrix
 
-from . import (actioncharts, anim, chains, clip, cloth, convert, creature_browser, creatures, export, ik,
+from . import (actioncharts, anim, chains, clip, clipdata, cloth, convert, creature_browser, creatures, export, ik,
                ingame, mesh, meta, mocap, packs, preview, retarget, skeleton, sounds, sway, voice)
 from .formats import material, pac, paa_codec
 from .formats import sockets as sockets_format
@@ -759,6 +759,11 @@ def _build_character(op, context, idx, text, clip="", record=None, description=N
             except packs.PackError:
                 clip_name = packs.resolve(idx.clips, clip, "clip", prefix=packs.MOTION, ext=".paa")
             action, unknown = anim.import_clip(context, arm, packs.fetch_clip(idx, clip_name))
+            if record is not None:
+                try:
+                    clipdata.attach_record_provenance({clip_name: action}, idx, creatures.catalog(idx), record)
+                except (ValueError, OSError, KeyError, AttributeError):
+                    pass
             on_face = anim.face_action(arm) is action
             notes.append(("INFO", f"{arm.name}: playing {action.name}{' on the face' if on_face else ''}"))
             if getattr(op, "voice", True):

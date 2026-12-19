@@ -11,7 +11,7 @@ import json
 
 from mathutils import Quaternion
 
-from . import anim, export, meta, retarget
+from . import anim, clipdata, export, meta, retarget
 from .anim import FPS
 
 
@@ -25,6 +25,7 @@ def _set_end(context, action, frames):
     action.frame_start = 0
     action.frame_end = frames
     action["cd_duration"] = frames / FPS
+    clipdata.update_duration(action, frames / FPS)
     context.scene.frame_start = 0
     context.scene.frame_end = frames
 
@@ -218,4 +219,5 @@ def new_clip(context, obj, template, name, frames, hold=False, stretch_events=Tr
         set_length(context, obj, action, frames, stretch_events)
     action.name = name
     action["cd_template"] = template
+    clipdata.mark_new_clip(action, template)
     return action

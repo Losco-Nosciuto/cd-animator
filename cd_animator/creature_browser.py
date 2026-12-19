@@ -4,7 +4,7 @@ import bpy
 from bpy.props import BoolProperty, CollectionProperty, EnumProperty, IntProperty, StringProperty
 from bpy.types import Operator, PropertyGroup, UIList
 
-from . import batch, creatures, packs, skeleton
+from . import batch, clipdata, creatures, packs, skeleton
 
 RECORD_PREVIEW = 250
 CLIP_PREVIEW = 1000
@@ -309,6 +309,9 @@ class CDANIM_OT_creature_import(Operator):
                 self.report({"WARNING"}, "No checked animations to import")
                 return {"CANCELLED"}
             result = batch.import_clips(context, obj, idx, names)
+            actions = result.get("actions", {})
+            if actions:
+                clipdata.attach_record_provenance(actions, idx, catalog, record)
         except (packs.PackError, OSError, ValueError) as exc:
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}

@@ -6,7 +6,7 @@ import traceback
 
 import bpy
 
-from . import anim, packs
+from . import anim, clipdata, packs
 
 
 def _normalize(value):
@@ -42,6 +42,25 @@ def _existing_clips(obj, signature):
     return existing
 
 
+def _matching_action(obj, signature, name):
+    target = _normalize(name)
+    active = obj.animation_data.action if obj.animation_data else None
+    for action in bpy.data.actions:
+        source = action.get("cd_source")
+        if not isinstance(source, str):
+            continue
+        rig = action.get("cd_batch_rig")
+        if rig:
+            if rig != signature:
+                continue
+        elif action != active and not any(slot.identifier == "OB" + obj.name for slot in action.slots):
+            continue
+        clip = action.get("cd_batch_clip") or packs.cached_clip(source)
+        if clip and _normalize(clip) == target:
+            return action
+    return None
+
+
 def _import_one(context, obj, idx, name, signature, fake_user):
     """Create one independent action; discard partially created actions on failure."""
     before = {action.as_pointer() for action in bpy.data.actions}
@@ -54,6 +73,7 @@ def _import_one(context, obj, idx, name, signature, fake_user):
             raise ValueError("No matching animated bone channels on the selected rig")
         action["cd_batch_clip"] = name
         action["cd_batch_rig"] = signature
+        clipdata.update_identity(action, logical_path=name)
         action.use_fake_user = fake_user
         return action, unknown
     except Exception:
@@ -77,6 +97,7 @@ def import_clips(context, obj, idx, names, skip_existing=True, fake_user=True, p
     wm = context.window_manager
     imported = skipped = failed = warnings = 0
     last = None
+    actions = {}
     log = []
 
     def record(message):
@@ -89,11 +110,15 @@ def import_clips(context, obj, idx, names, skip_existing=True, fake_user=True, p
         for i, name in enumerate(names, 1):
             if skip_existing and _normalize(name) in existing:
                 skipped += 1
+                found = _matching_action(obj, signature, name)
+                if found is not None:
+                    actions[name] = found
                 record(f"[{i}/{len(names)}] SKIP {name}")
             else:
                 try:
                     action, unknown = _import_one(context, obj, idx, name, signature, fake_user)
                     last = action
+                    actions[name] = action
                     imported += 1
                     existing.add(_normalize(name))
                     note = ""
@@ -122,4 +147,4 @@ def import_clips(context, obj, idx, names, skip_existing=True, fake_user=True, p
     report.use_fake_user = True
     report.write("\n".join(log) + "\n")
     return {"imported": imported, "skipped": skipped, "failed": failed,
-            "warnings": warnings, "summary": summary}
+            "warnings": warnings, "summary": summary, "actions": actions}

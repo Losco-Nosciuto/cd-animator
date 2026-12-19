@@ -13,7 +13,7 @@ import os
 
 import bpy
 
-from . import convert, meta
+from . import clipdata, convert, meta
 from .formats import paa_codec
 
 FPS = 30
@@ -118,7 +118,8 @@ def import_clip(context, obj, path, layer=True, activate=True):
     create the standalone action. Returns (action, unknown_hashes)."""
     with open(path, "rb") as f:
         data = f.read()
-    _container, td = paa_codec.decode_file(data)
+    paa_codec.register_names([b.name for b in obj.data.bones])
+    header, td = paa_codec.decode_file(data)
 
     names = {paa_codec.bone_hash(b.name): b.name for b in obj.data.bones}
     name = os.path.splitext(os.path.basename(path))[0]
@@ -215,6 +216,7 @@ def import_clip(context, obj, path, layer=True, activate=True):
     if metabin is not None:
         with open(metabin, "rb") as f:
             meta.load(action, f.read())
+    clipdata.from_import(action, path, data, header, td, obj)
 
     if activate:
         activate_clip(context, obj, action, layer=layer)
