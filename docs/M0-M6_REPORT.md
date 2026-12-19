@@ -3,7 +3,10 @@
 Data: 19 dicembre 2026.
 
 Branch: `feature/m1-m6` (base congelata `import/0.45.1-baseline` = `4dcba4b`).
-Versione pacchetto: `0.45.1` (nessun incremento versione, nessuna release).
+Implementazione M0–M6 congelata al commit `aa93be0` (versione storica `0.45.1`).
+Build di collaudo successiva all'approvazione M6: **`0.46.0-rc.1`**
+(manifest numerico `0.46.0`, `release_tag = "0.46.0-rc.1"`), dettagli in
+[RELEASE_0.46.0-rc.1.md](RELEASE_0.46.0-rc.1.md).
 Ambiente di validazione: Blender headless `5.3.0` (`02f0899d78e3`), profili
 isolati, `--factory-startup`, `PYTHONDONTWRITEBYTECODE=1`, fixture temporanee
 in `TMPDIR`; gioco letto in sola lettura.
@@ -209,11 +212,13 @@ definitiva.
 | M3 | `/tmp/opencode/m3-build-final/cd_animator-0.45.1.zip` | 264957 | 48 | `b9f9230cc1b173f4d71972820164dfd74d66d7111ba2d21864eca46433db551d` |
 | M4 | `/tmp/opencode/m4-build-final/cd_animator-0.45.1.zip` | 277378 | 50 | `62ba9c105ae03c0501754b66ebfc2f3b84bb2d9fef01fb98ef8e9966ef8b4187` |
 | M5 | `/tmp/opencode/m5-build-final/cd_animator-0.45.1.zip` | 299703 | 51 | `33d6d9db713d9f97d6e4a0ef743b32ad873eda668a51f1c8c32929627081585d` |
-| **M6 (validazione)** | `/tmp/opencode/m6-build-final/cd_animator-0.45.1.zip` | **300648** | **51** | `04977b5ba759c3c64ce9cf175ff5e9d98df7a944e8738a6865f282e4e703dbf4` |
+| **M6 (validazione storica)** | `/tmp/opencode/m6-build-final/cd_animator-0.45.1.zip` | **300648** | **51** | `04977b5ba759c3c64ce9cf175ff5e9d98df7a944e8738a6865f282e4e703dbf4` |
+| **0.46.0-rc.1 (collaudo manuale)** | `/tmp/opencode/m6-rc1-build-final/cd_animator-0.46.0-rc.1.zip` | **301526** | **51** | `5467cb060dbe3d949a04c005494ec474b1671f8b51ffda8429cad69282ce35a6` |
 
-Lo ZIP M6 è lo ZIP installabile per il collaudo manuale descritto in
-`docs/MANUAL_VALIDATION.md`; la versione dichiarata rimane `0.45.1` e
-`CHANGELOG.md` non è stato incrementato.
+Lo ZIP storico M6 (0.45.1) è stato sostituito per il collaudo manuale dalla
+build confezionata `0.46.0-rc.1` (manifest numerico `0.46.0`), con backup
+ripristinabile della 0.45.1 installata e installazione della RC in Blender
+5.3; vedere `docs/RELEASE_0.46.0-rc.1.md` e `docs/MANUAL_VALIDATION.md`.
 
 ## 7. Debito tecnico e valutazione release
 
@@ -240,21 +245,26 @@ Nessuno dei 10 fallimenti è stato modificato o corretto in M0–M6.
 - Contatti/gait e staging points sono diagnostiche euristiche/read-only; non
   esiste alcun sistema anchor runtime, controller, IK o foot locking.
 - I 10 fallimenti baseline restano separati e documentati.
-- Vincoli verificati: installazione Blender 0.45.1 di produzione non toccata
-  (`blender_manifest.toml` SHA-256
+- Vincoli verificati durante M0–M6: installazione Blender 0.45.1 di
+  produzione non toccata (`blender_manifest.toml` SHA-256
   `3f275105042d17380e512e05f7ca8e89968d999075e7b940df30db794335fb55`, mtime
   `2026-12-19 11:18:35`), backup M0 SHA-256
   `b03dc6a03acc250268d012e3c1bcdc86a013fdec2b56fb0f8c3b4ccc5e1911bd` con
   `SHA256SUMS.tsv` verificato; nessun push/merge/release/tag/PR; branch
   `feature/m1-m6` con commit locali; base `import/0.45.1-baseline` invariata.
+- Dopo l'approvazione M6 (fase packaging rc.1): la 0.45.1 installata è stata
+  salvata in backup ripristinabile e rimossa; la build `0.46.0-rc.1` è stata
+  installata in Blender 5.3. Il backup M0 è rimasto invariato.
 
 ## 9. Prossimo passo consigliato
 
-1. Eseguire il collaudo manuale con lo ZIP M6 seguendo
-   `docs/MANUAL_VALIDATION.md` in un profilo Blender di prova, senza toccare
-   l'installazione di produzione.
+1. Eseguire il collaudo manuale della build `0.46.0-rc.1` (già installata in
+   Blender 5.3 dopo backup/rimozione della 0.45.1) seguendo
+   `docs/MANUAL_VALIDATION.md`; usare la copia ripristinabile 0.45.1 solo in
+   caso di rollback.
 2. Raccogliere esito della scheda di collaudo; decidere separatamente se
    pianificare una milestone dedicata al debito LOD `0x400` e agli altri due
-   fallimenti baseline.
-3. Solo dopo approvazione esplicita: incremento versione, aggiornamento
-   `CHANGELOG.md`, installazione definitiva, merge/push/pubblicazione.
+   fallimenti baseline (non corretti in questa fase).
+3. Solo dopo approvazione esplicita del collaudo: eventuale release finale
+   `0.46.0`, merge/push/pubblicazione; nessuna di queste azioni è stata
+   eseguita.

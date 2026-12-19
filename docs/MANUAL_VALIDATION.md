@@ -1,44 +1,55 @@
 # Protocollo di collaudo manuale M6
 
-Scopo: validare manualmente il pacchetto CD Animator fork `0.45.1` costruito
-per M0–M6 prima di qualunque installazione definitiva, incremento versione,
-merge, push o pubblicazione.
+Scopo: validare manualmente la build di collaudo CD Animator fork
+**`0.46.0-rc.1`** (manifest numerico `0.46.0`, implementazione M0–M6 congelata
+al commit `aa93be0`) prima di qualunque release finale, merge, push o
+pubblicazione.
 
 ## 0. Regole e prerequisiti
 
 - Ambiente di riferimento: **Blender 5.3.0** (unica versione testata per questo
   fork); gioco Crimson Desert installato e leggibile in sola lettura.
-- **Non** installare lo ZIP nel profilo Blender di produzione dove è già
-  presente CD Animator 0.45.1. Usare un profilo Blender temporaneo/portable o
-  una macchina di collaudo; l'installazione definitiva resta vietata finché non
-  autorizzata.
+- Per questo collaudo la build `0.46.0-rc.1` è già installata nel profilo
+  Blender 5.3 dell'utente al posto della precedente 0.45.1, rimossa dopo aver
+  creato una copia ripristinabile (vedi
+  `docs/RELEASE_0.46.0-rc.1.md` e la sezione 7). Non eseguire ulteriori
+  installazioni definitive né modificare il backup della 0.45.1. Per provare
+  in isolamento usare un profilo/portable separato.
 - Non salvare o modificare `Stambecco.blend` o altri file originali; usare solo
   copie temporanee e file `.blend` nuovi in una cartella di lavoro dedicata.
 - Non modificare gli archivi di gioco, le directory vecchie o i backup M0.
 - ZIP da collaudare:
-  `/tmp/opencode/m6-build-final/cd_animator-0.45.1.zip`
-  - dimensione: `300648` byte; 51 file;
+  `/tmp/opencode/m6-rc1-build-final/cd_animator-0.46.0-rc.1.zip`
+  (copia persistente:
+  `/run/media/losco_nosciuto/AC5E62CD5E62903E/Programming/Backups/CDAnimator-0.46.0-rc.1-20261219-230819.zip`)
+  - dimensione: `301526` byte; 51 file;
   - SHA-256:
-    `04977b5ba759c3c64ce9cf175ff5e9d98df7a944e8738a6865f282e4e703dbf4`;
+    `5467cb060dbe3d949a04c005494ec474b1671f8b51ffda8429cad69282ce35a6`;
+  - manifest interno: `version = "0.46.0"`, `release_tag = "0.46.0-rc.1"`;
   - verificare `sha256sum` (Linux) o `Get-FileHash -Algorithm SHA256`
-    (PowerShell) prima dell'installazione nel profilo di prova.
-- Installare solo nel profilo di prova da **Edit > Preferences > Get
-  Extensions > Install from Disk** (lasciare lo ZIP zippato) e riavviare
-  Blender con quel profilo. Annotare data/ora e profilo usato.
+    (PowerShell) prima di ogni ulteriore prova.
+- La build è già installata nel profilo produzione Blender 5.3; per un test
+  su profilo pulito, installare lo ZIP zippato da **Edit > Preferences > Get
+  Extensions > Install from Disk** in quel profilo di prova e riavviare
+  Blender. Annotare data/ora e profilo usato. La release finale `0.46.0`
+  resta vietata finché il collaudo non è approvato.
 - Riferimenti: `docs/COORDINATES_UNITS.md`, `docs/M0-M6_REPORT.md`,
   `docs/M6_VALIDATION.md`, `docs/TECH_DEBT_BASELINE.md`.
 
 ## 1. Verifica pacchetto e ambiente
 
-1. Aprire Blender di prova e confermare in Preferences che l'estensione è
-   caricata come `CD Animator 0.45.1`.
+1. Aprire Blender di prova (o il profilo con la build RC installata) e
+   confermare in Preferences che l'estensione è caricata come `CD Animator`
+   con versione numerica `0.46.0`; nel manifest/installazione verificare
+   `release_tag = "0.46.0-rc.1"` (lo ZIP di collaudo è
+   `cd_animator-0.46.0-rc.1.zip`).
 2. Aprire il pannello laterale N (3D Viewport) e verificare che siano presenti
    **Creature Browser**, i pulsanti di **Preview (reversible)** e l'icona info
    nell'Action attiva.
 3. Aprire **Window > Toggle System Console** (o log di avvio) e verificare
    assenza di traceback Python all'avvio/registrazione.
 
-Esito atteso: caricamento senza errori; versione ancora `0.45.1`.
+Esito atteso: caricamento senza errori; versione numerica `0.46.0`, identità build `0.46.0-rc.1`.
 
 ## 2. Creature Browser → import → metadati
 
@@ -212,12 +223,17 @@ nuovi errori come regressioni distinte.
 1. Eseguire **End preview (restore)** se ancora attiva.
 2. Chiudere Blender di prova; rimuovere il profilo temporaneo e i `.blend`
    temporanei solo dopo aver conservato log/screenshot.
-3. Verificare che l'installazione Blender di produzione sia invariata:
+3. Verificare che l'installazione di produzione contenga la build di collaudo:
    `blender_manifest.toml` SHA-256
-   `3f275105042d17380e512e05f7ca8e89968d999075e7b940df30db794335fb55`,
-   timestamp `2026-12-19 11:18:35`; backup M0 SHA-256
-   `b03dc6a03acc250268d012e3c1bcdc86a013fdec2b56fb0f8c3b4ccc5e1911bd` e
-   `SHA256SUMS.tsv` verificato.
+   `9a037f4572ba096ebfe29a6e061a72e6024cff939fc69c457831ab1127fe546f`
+   (`version = "0.46.0"`, `release_tag = "0.46.0-rc.1"`); la vecchia 0.45.1 è
+   stata rimossa ed è conservata ripristinabile in
+   `/run/media/losco_nosciuto/AC5E62CD5E62903E/Programming/Backups/CDAnimator-installed-0.45.1-20261219-230819.tar.gz`
+   (SHA-256
+   `e5205e853274f5ed5b95100f0c8ff0ea383440b98ace8ad6cd0684d33c503a36`).
+   Il backup M0 resta invariato (SHA-256
+   `b03dc6a03acc250268d012e3c1bcdc86a013fdec2b56fb0f8c3b4ccc5e1911bd`,
+   `SHA256SUMS.tsv` verificato).
 4. Compilare la scheda di esito:
 
 | Sezione | Esito (PASS/FAIL/NOTE) | Data/ora | Operatore | Log/allegati |
@@ -230,5 +246,5 @@ nuovi errori come regressioni distinte.
 | 6. Limiti noti dichiarati | | | | |
 | 7. Ripristino e ambiente pulito | | | | |
 
-Fermarsi qui: nessuna installazione definitiva, nessun incremento versione,
-nessun merge, push o pubblicazione senza approvazione esplicita.
+Fermarsi qui: nessuna release finale, nessun merge, push o pubblicazione
+senza approvazione esplicita del collaudo manuale.

@@ -143,8 +143,15 @@ Dettaglio in `docs/TECH_DEBT_BASELINE.md`:
 - Dimensione: 300648 byte; 51 file.
 - SHA-256: `04977b5ba759c3c64ce9cf175ff5e9d98df7a944e8738a6865f282e4e703dbf4`.
 - Contenuti identici byte per byte ai 51 file correnti di `cd_animator`.
-- Versione addon e `CHANGELOG.md` restano `0.45.1`; nessuna installazione
-  definitiva eseguita.
+- Nota: questo era lo ZIP storico della validazione M6 (versione `0.45.1`,
+  nessuna installazione eseguita in quella fase), congelato al commit
+  `aa93be0`. Dopo l'approvazione M6 l'implementazione è stata congelata e
+  confezionata come build di collaudo **`0.46.0-rc.1`** (manifest numerico
+  `0.46.0`, `release_tag = "0.46.0-rc.1"`, ZIP
+  `/tmp/opencode/m6-rc1-build-final/cd_animator-0.46.0-rc.1.zip`, SHA-256
+  `5467cb060dbe3d949a04c005494ec474b1671f8b51ffda8429cad69282ce35a6`) e
+  installata in Blender 5.3 dopo backup/rimozione della 0.45.1; dettagli in
+  `docs/RELEASE_0.46.0-rc.1.md`.
 - Protocollo manuale: `docs/MANUAL_VALIDATION.md`.
 - Coordinate/unità/tolleranze/segni: `docs/COORDINATES_UNITS.md`.
 

@@ -1,4 +1,33 @@
-# CD Animator 0.45.1
+# CD Animator 0.46.0-rc.1
+
+Validation candidate built from the frozen M0–M6 implementation.
+Blender manifest `version` is the numeric-compatible `0.46.0` (`bl_info`
+`(0, 46, 0)`); `release_tag = "0.46.0-rc.1"` and the validation archive name
+identify this release candidate. No upstream release, push or merge is implied.
+
+- Reversible previews (isolated, overlay and NLA composition) with snapshot and
+  rollback of scene, pose, Action/slot and NLA state, including Save/Save As,
+  reopen, undo/redo and lifecycle handlers.
+- Structured clip metadata (`cdanim.clipdata` v1) with import snapshot vs live
+  Action separation, non-exclusive provenance contexts, motion-blend summaries,
+  legacy 0.45.1 fallback, non-destructive merge and shared caches.
+- Creature Browser with combinable package-slot/reference filters, provenance
+  details and on-demand source clip analysis; Inspector report separating
+  verified facts, hypotheses and undecoded/unknown information.
+- Root-motion/skeletal/world motion diagnostics with explicit source,
+  pose-basis, armature-local and Blender-world spaces, object-scale reporting,
+  velocity/yaw/full-rotation, loop seam continuity, raw `cd_meta` events/phases,
+  heuristic contact/gait analysis and Right/Forward/TurningSpeed relations.
+- M6 end-to-end validation: Browser → batch import → metadata/provenance →
+  preview → Inspector, read-only entry/exit/contact staging points, persistence
+  after manual Action edits and save/reopen, duplicate-track regression
+  (`B_Add_Tail_000..002`), and bounded performance with hundreds of Actions.
+- The 10 pre-existing baseline test failures (LOD header flag `0x400`,
+  `check_gear` table expectations, missing `out/mocap/90_32.bvh` fixture)
+  remain documented as separate technical debt and were not fixed in this
+  validation candidate.
+
+## 0.45.1
 
 - Fixed animation import failing with `F-Curve ... already exists in this
   channelbag` when a game clip stores a duplicate bone track block (seen in the

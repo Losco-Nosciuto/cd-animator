@@ -8,8 +8,11 @@ The [guide](docs/README.md) covers every part of both, with a page per task.
 > [`shin2344234/cd-animator`](https://github.com/shin2344234/cd-animator). The
 > original add-on, loader, credits and MIT licence are preserved; the fork adds
 > Creature Browser, parser compatibility updates and integrated batch animation
-> import through **0.45.1**. See [Fork additions](#creature-browser-and-batch-animation-import-0451),
-> [CHANGELOG.md](cd_animator/CHANGELOG.md) and [HANDOFF.md](HANDOFF.md).
+> import through the **0.46.0-rc.1** validation build (frozen M0–M6
+> implementation, Blender manifest version `0.46.0`). See
+> [Fork additions](#creature-browser-and-batch-animation-import-0460-rc1),
+> [CHANGELOG.md](cd_animator/CHANGELOG.md), [HANDOFF.md](HANDOFF.md) and the
+> [0.46.0-rc.1 validation build](docs/RELEASE_0.46.0-rc.1.md).
 
 ## What you need
 
@@ -42,7 +45,7 @@ The game reads the `CDAnimator` folder only when it starts, so a clip you send f
 4. Press Send to game, under In the game.
 5. Start the game, load a save and let Kliff stand still. He plays your edit.
 
-## Creature Browser and batch animation import (0.45.1)
+## Creature Browser and batch animation import (0.46.0-rc.1)
 
 The fork extends the sidebar under **CD Animator → From the game** with
 **Creature Browser**. It resolves the game's `CharacterInfo` records and
@@ -124,8 +127,9 @@ This headless check covers the parser formats, seven creature records, the Fox
 import/selection helpers. See [HANDOFF.md](HANDOFF.md) for the M0 baseline and
 the M1–M6 plan.
 
-Validation and handoff documents for the fork: [M0–M6 report](docs/M0-M6_REPORT.md),
-[M6 validation](docs/M6_VALIDATION.md), [manual validation protocol](docs/MANUAL_VALIDATION.md),
+Validation and handoff documents for the fork: [0.46.0-rc.1 validation build](docs/RELEASE_0.46.0-rc.1.md),
+[M0–M6 report](docs/M0-M6_REPORT.md), [M6 validation](docs/M6_VALIDATION.md),
+[manual validation protocol](docs/MANUAL_VALIDATION.md),
 [coordinates, units and tolerances](docs/COORDINATES_UNITS.md) and
 [baseline technical debt](docs/TECH_DEBT_BASELINE.md).
 
