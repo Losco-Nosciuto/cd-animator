@@ -57,15 +57,22 @@ presents the verified asset and animation associations.
 3. Select a record row. The compact summary shows the resolved appearance,
    skeleton and action package. The **Referenced** view lists clip files
    whose keyed bone tracks match the resolved rig and that are referenced by
-   the action package, directly or through included charts/motion blends.
-   Each row is marked **Direct** or **Inherited**; a single clip can have
-   several origins and is deduplicated by full path. **Folder candidates** lists
-   other clips in the skeleton's motion folder and is explicitly unverified.
-4. Use **Find animation** to filter the current list. Selection buttons:
-   **Select all**, **Deselect all**, **Select All Direct**, **Select All
-   Inherited**, **Invert Selection**. Check rows individually or drag across
-   checkboxes. Bulk buttons apply to the current filtered list and clear
-   hidden checks.
+   the action package, directly or through included charts or motion blends.
+   Each row shows its reference kinds (**Direct**, **Included Chart**, **Motion
+   Blend**) and package slots (for example **DefaultUpperMain** and
+   **RideOnHorse**); a single clip can keep several contexts and is
+   deduplicated by full path. **Folder candidates** lists other clips in the
+   skeleton's motion folder and is explicitly unverified. **Show provenance
+   contexts** lists every retained context with direct nodes, include chains,
+   blend slots/examples and compatibility; **Show source clip analysis**
+   decodes only the selected clip on demand and labels measured facts,
+   structural hypotheses and undecoded information separately.
+4. Use **Find animation** and the combinable **Package slot** / **Direct** /
+   **Included chart** / **Motion blend** / **Folder candidates** filters to
+   narrow the current list. Selection buttons: **Select all**, **Deselect
+   all**, **Select All Direct**, **Select All Inherited**, **Invert
+   Selection**. Check rows individually or drag across checkboxes. Bulk
+   buttons apply to the current filtered list and clear hidden checks.
 5. **Import character** builds the selected record's character and directly
    uses the checked animations (or the first animation in the filtered list
    when nothing is checked). It opens the original import options without the

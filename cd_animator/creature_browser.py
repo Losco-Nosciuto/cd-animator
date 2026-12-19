@@ -4,12 +4,14 @@ import bpy
 from bpy.props import BoolProperty, CollectionProperty, EnumProperty, IntProperty, StringProperty
 from bpy.types import Operator, PropertyGroup, UIList
 
-from . import batch, clipdata, creatures, packs, skeleton
+from . import analysis, batch, clipdata, creatures, inspector, packs, skeleton
 
 RECORD_PREVIEW = 250
 CLIP_PREVIEW = 1000
 _active_browser = None
 _scheduling_suspended = False
+
+REFERENCE_KINDS = ("Direct", "Included Chart", "Motion Blend")
 
 
 def _selected(items, index):
@@ -144,7 +146,74 @@ def _view_changed(op, context):
         _schedule("clips", 0.02)
 
 
+def _filter_changed(op, context):
+    if not _scheduling_suspended:
+        _schedule("clips", 0.02)
+
+
+def provenance_summary(contexts):
+    """Return sorted package slots and reference kinds for one clip's contexts."""
+    slots = set()
+    kinds = set()
+    for entry in contexts or ():
+        context = entry.get("context", {})
+        slot = context.get("package_slot")
+        if slot:
+            slots.add(slot)
+        refs = entry.get("references", {})
+        if refs.get("direct_nodes"):
+            kinds.add("Direct")
+        if refs.get("included_nodes"):
+            kinds.add("Included Chart")
+        if refs.get("blends"):
+            kinds.add("Motion Blend")
+    return sorted(slots), sorted(kinds, key=lambda k: REFERENCE_KINDS.index(k))
+
+
+def contexts_for_slot(contexts, slot):
+    if not slot:
+        return list(contexts or ())
+    return [entry for entry in (contexts or ())
+            if entry.get("context", {}).get("package_slot") == slot]
+
+
+def clip_visible(contexts, *, slot_filter="", show_direct=True, show_included=True,
+                 show_blend=True, candidates=False, show_candidates=True):
+    """Combinable provenance filters for one clip row."""
+    if candidates:
+        return bool(show_candidates)
+    selected = contexts_for_slot(contexts, slot_filter)
+    if not selected:
+        return False
+    allowed = set()
+    if show_direct:
+        allowed.add("Direct")
+    if show_included:
+        allowed.add("Included Chart")
+    if show_blend:
+        allowed.add("Motion Blend")
+    _, kinds = provenance_summary(selected)
+    return bool(set(kinds) & allowed)
+
+
+def _slot_items(self, context):
+    options = getattr(self, "_slot_options", None)
+    if not options:
+        try:
+            catalog, record = _current(self, context)
+            if record is not None:
+                details = catalog.details(record)
+                options = sorted({slot for _package, charts in details.packages
+                                  for slot, _chart in charts if slot})
+        except (AttributeError, TypeError, ValueError, packs.PackError, OSError):
+            options = []
+    items = [("", "All package slots", "Show all package slots")]
+    items += [(slot, slot, f"Show references from package slot {slot}") for slot in (options or ())]
+    return items
+
+
 def _apply_clips(op, context):
+    global _scheduling_suspended
     catalog, record = _current(op, context)
     identity = (record.source, record.key) if record is not None else None
     if getattr(op, "_choice_record", None) != identity:
@@ -158,24 +227,55 @@ def _apply_clips(op, context):
     op.issues.clear()
     op.clip_index = -1
     op.issue_index = 0
+    op.count_direct = op.count_included = op.count_blend = 0
     if record is None:
         op.clip_count = 0
+        op._slot_options = []
         return
     details = catalog.details(record)
+    op._slot_options = sorted({slot for _package, charts in details.packages
+                               for slot, _chart in charts if slot})
+    if op.slot_filter and op.slot_filter not in op._slot_options:
+        was = _scheduling_suspended
+        _scheduling_suspended = True
+        try:
+            op.slot_filter = ""
+        finally:
+            _scheduling_suspended = was
     animations = catalog.animations(details)
+    provenance = clipdata.record_provenance(packs.index(context), catalog, record)
     names = list(animations.clips) if op.clip_view == "EXPLICIT" else catalog.candidates(details)
     words = op.clip_query.strip().lower().replace("\\", "/").split()
     matches = [path for path in names if all(word in path for word in words)]
+    if op.clip_view == "EXPLICIT":
+        matches = [path for path in matches
+                   if clip_visible(provenance["clips"].get(path.lower(), []),
+                                   slot_filter=op.slot_filter,
+                                   show_direct=op.show_direct,
+                                   show_included=op.show_included,
+                                   show_blend=op.show_blend)]
+    elif not op.show_candidates:
+        matches = []
     op.clip_count = len(matches)
-    direct = set(animations.direct)
     for path in matches[:CLIP_PREVIEW]:
+        contexts = provenance["clips"].get(path.lower(), [])
+        slots, kinds = provenance_summary(contexts)
+        if op.clip_view == "EXPLICIT":
+            op.count_direct += "Direct" in kinds
+            op.count_included += "Included Chart" in kinds
+            op.count_blend += "Motion Blend" in kinds
         row = op.clips.add()
         row.name = path.rsplit("/", 1)[-1]
         row.path = path
         if op.clip_view == "EXPLICIT":
-            row.kind = "Direct" if path in direct else "Inherited"
+            row.kind = "Direct" if "Direct" in kinds else "Inherited"
         else:
             row.kind = "Candidate"
+        row.kinds = ", ".join(kinds)
+        row.slots = ", ".join(slots)
+        row.direct = "Direct" in kinds
+        row.included = "Included Chart" in kinds
+        row.blend = "Motion Blend" in kinds
         row.chosen = op._choices.get(path, False)
     for message in (*catalog.issues, *details.issues, *animations.issues):
         op.issues.add().name = message
@@ -229,6 +329,11 @@ class CDANIM_PG_creature_browser_row(PropertyGroup):
     path: StringProperty()
     source: StringProperty()
     kind: StringProperty()
+    kinds: StringProperty()
+    slots: StringProperty()
+    direct: BoolProperty(default=False)
+    included: BoolProperty(default=False)
+    blend: BoolProperty(default=False)
     chosen: BoolProperty(name="Import", default=False)
 
 
@@ -245,9 +350,11 @@ class CDANIM_UL_creature_browser_rows(UIList):
             source = item.source if item.source == packs.BASE else f"DLC ({item.source})"
             detail.label(text=f"{item.path} · {source}")
         elif item.path:
-            text = item.path.rpartition("/")[0]
-            if item.kind:
-                text = f"{item.kind} · {text}"
+            text = item.kinds or item.kind or ""
+            if item.slots:
+                text = f"{text} · {item.slots}" if text else item.slots
+            if not text:
+                text = item.path.rpartition("/")[0]
             detail.label(text=text)
 
 
@@ -336,6 +443,18 @@ class CDANIM_OT_creature_browser(Operator):
          "Other clips in the rig's motion folder; not declared by the package and not rig-validated"),
     ], update=_view_changed, options={"SKIP_SAVE"})
     clip_query: StringProperty(name="Find animation", update=_request_clips, options={"TEXTEDIT_UPDATE", "SKIP_SAVE"})
+    slot_filter: EnumProperty(name="Package slot", items=_slot_items, update=_filter_changed,
+                              options={"SKIP_SAVE"})
+    show_direct: BoolProperty(name="Direct", default=True, update=_filter_changed,
+                              description="Show clips with direct chart-node references", options={"SKIP_SAVE"})
+    show_included: BoolProperty(name="Included chart", default=True, update=_filter_changed,
+                                description="Show clips referenced through included action charts", options={"SKIP_SAVE"})
+    show_blend: BoolProperty(name="Motion blend", default=True, update=_filter_changed,
+                             description="Show clips referenced by motion blending examples", options={"SKIP_SAVE"})
+    show_candidates: BoolProperty(name="Folder candidates", default=True, update=_filter_changed,
+                                  description="Show unverified motion-folder candidates", options={"SKIP_SAVE"})
+    show_provenance: BoolProperty(name="Show provenance contexts", default=False, options={"SKIP_SAVE"})
+    show_analysis: BoolProperty(name="Show source clip analysis", default=False, options={"SKIP_SAVE"})
     show_issues: BoolProperty(name="Show reference diagnostics", options={"SKIP_SAVE"})
     records: CollectionProperty(type=CDANIM_PG_creature_browser_row)
     clips: CollectionProperty(type=CDANIM_PG_creature_browser_row)
@@ -345,6 +464,9 @@ class CDANIM_OT_creature_browser(Operator):
     issue_index: IntProperty()
     record_count: IntProperty()
     clip_count: IntProperty()
+    count_direct: IntProperty()
+    count_included: IntProperty()
+    count_blend: IntProperty()
     error: StringProperty()
 
     def invoke(self, context, event):
@@ -410,6 +532,18 @@ class CDANIM_OT_creature_browser(Operator):
             layout.label(text=f"{len(animations.clips):,} compatible of {animations.raw_total:,} referenced clips")
             layout.label(text=f"{len(animations.direct):,} direct · {len(animations.inherited):,} inherited · "
                               f"{len(animations.rejected):,} excluded by validation")
+        filter_row = layout.row(align=True)
+        filter_row.prop(self, "slot_filter", text="")
+        kind_row = layout.row(align=True)
+        kind_row.label(text="Show:")
+        kind_row.prop(self, "show_direct", toggle=True)
+        kind_row.prop(self, "show_included", toggle=True)
+        kind_row.prop(self, "show_blend", toggle=True)
+        if self.clip_view == "CANDIDATES":
+            kind_row.prop(self, "show_candidates", toggle=True)
+        if self.clip_view == "EXPLICIT":
+            layout.label(text=f"Filtered rows: {self.count_direct:,} direct · {self.count_included:,} included · "
+                              f"{self.count_blend:,} motion blend")
         layout.prop(self, "clip_query")
         layout.template_list("CDANIM_UL_creature_browser_rows", "clips", self, "clips", self, "clip_index", rows=7)
         layout.label(text=self._preview("matching animations", self.clip_count, CLIP_PREVIEW))
@@ -417,16 +551,44 @@ class CDANIM_OT_creature_browser(Operator):
         error = ""
         if selected:
             layout.label(text=selected.path + ".paa")
+            contexts = []
+            provenance = None
             if self.clip_view == "EXPLICIT":
-                sources = animations.clips.get(selected.path, ())
-                summary = ", ".join(path.rsplit("/", 1)[-1] for path in sources[:3])
-                more = f" (+{len(sources) - 3})" if len(sources) > 3 else ""
-                layout.label(text=f"{selected.kind} · referenced by {summary}{more}")
+                provenance = clipdata.record_provenance(packs.index(context), catalog, record)
+                contexts = provenance["clips"].get(selected.path.lower(), [])
+                summary = selected.kinds or selected.kind
+                if selected.slots:
+                    summary += f" · {selected.slots}"
+                layout.label(text=summary)
             else:
                 layout.label(text="Motion-folder candidate; rig compatibility is unverified.", icon="INFO")
             error = catalog.clip_error(selected.path)
             if error:
                 layout.label(text=error, icon="ERROR")
+            if self.clip_view == "EXPLICIT":
+                layout.prop(self, "show_provenance",
+                            text=f"Show provenance contexts ({len(contexts)})", toggle=True)
+                if self.show_provenance:
+                    for line in inspector.provenance_lines(contexts, provenance["blends"]):
+                        layout.label(text=line[:240])
+            layout.prop(self, "show_analysis", text="Show source clip analysis (on demand)", toggle=True)
+            if self.show_analysis:
+                try:
+                    skeleton_path = details.skeleton or (model.skeleton + ".pab" if model else None)
+                    info = analysis.inspect_clip(packs.index(context), selected.path,
+                                                 skeleton=skeleton_path, contexts=contexts)
+                    layout.label(text="Source clip analysis — on-demand snapshot, not the current Action:",
+                                 icon="INFO")
+                    for line in inspector.component_lines(info["classification"]):
+                        layout.label(text=line[:240])
+                    for item in info["classification"].get("hypotheses", [])[:4]:
+                        if isinstance(item, dict):
+                            layout.label(text=f"  hypothesis [{item.get('evidence_level', 'unknown')}]: "
+                                              f"{item.get('statement', '')}"[:240])
+                    for item in info["classification"].get("undecoded", [])[:6]:
+                        layout.label(text=f"  undecoded/unknown: {item}"[:240])
+                except (ValueError, OSError, KeyError, AttributeError) as exc:
+                    layout.label(text=f"Analysis unavailable: {exc}", icon="ERROR")
 
         if self.issues:
             layout.prop(self, "show_issues", text=f"Show {len(self.issues)} diagnostics")

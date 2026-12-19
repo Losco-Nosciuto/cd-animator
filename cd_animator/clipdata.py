@@ -34,6 +34,10 @@ EVIDENCE_LEVELS = (EVIDENCE_VERIFIED, EVIDENCE_DEDUCED, EVIDENCE_UNKNOWN)
 
 ROOT_CHANNELS = ("B_MoveControl_01", "Bip01")
 CHANNEL_NAMES = ("rotation", "position", "scale")
+SCOPE_IMPORT = "import_source_snapshot"
+SCOPE_CURRENT = "current_action"
+SCOPE_SOURCE_ON_DEMAND = "source_clip_on_demand"
+SCOPE_LEGACY = "legacy_cd_blocks"
 
 _UNREADABLE = (ValueError, KeyError, OSError, SyntaxError, TypeError)
 
@@ -152,7 +156,9 @@ def summarize_channels(td):
         if row["name"] in ROOT_CHANNELS:
             roots.append(row)
     return {
+        "scope": SCOPE_IMPORT,
         "measurement": "decoded_keys",
+        "measured_from": "imported source clip decoded keys",
         "track_count": len(tracks),
         "unique_bones": len(names_seen),
         "duplicate_tracks": sorted(name for name, count in names_seen.items() if count > 1),
@@ -210,7 +216,9 @@ def _legacy_channels(action):
         tracks.append(row)
     roots = [row for row in tracks if row.get("name") in ROOT_CHANNELS]
     return {
+        "scope": SCOPE_LEGACY,
         "measurement": "legacy_blocks",
+        "measured_from": "legacy 0.45.1 cd_blocks metadata (variability unknown)",
         "track_count": len(tracks),
         "unique_bones": len(names_seen),
         "duplicate_tracks": sorted(str(name) for name, count in names_seen.items() if count > 1),
@@ -260,7 +268,20 @@ def _default_classification(channels):
     variable = channels.get("variable_channel_count")
     static = None if variable is None else (channels.get("keyed_channel_count", 0) > 0 and variable == 0)
     return {
+        "scope": channels.get("scope", SCOPE_IMPORT),
+        "facts": {
+            "scope": channels.get("scope", SCOPE_IMPORT),
+            "measurement": channels.get("measurement"),
+            "evidence_level": evidence,
+            "keyed_tracks": channels.get("keyed_tracks"),
+            "variable_channels": variable,
+            "constant_channels": channels.get("constant_channel_count"),
+            "constant_offset_channels": channels.get("constant_offset_channel_count"),
+            "root_channels": sorted({r.get("name") for r in channels.get("root_channels", [])
+                                     if r.get("name")}),
+        },
         "structure": {
+            "label": "Unknown",
             "keyed_tracks": channels.get("keyed_tracks"),
             "keyed_channels": channels.get("keyed_channel_count"),
             "variable_channels": variable,
@@ -268,12 +289,15 @@ def _default_classification(channels):
             "constant_offset_channels": channels.get("constant_offset_channel_count"),
             "static_pose": static,
             "evidence_level": evidence,
+            "basis": [],
         },
         "function": {
-            "label": "unknown",
+            "label": "Unknown",
             "evidence_level": EVIDENCE_UNKNOWN,
             "basis": [],
         },
+        "hypotheses": [],
+        "undecoded": ["functional role not measured; unknown flags remain raw"],
     }
 
 
@@ -311,6 +335,13 @@ def from_import(action, path, data, header, td, armature=None):
     declared = _decode_bytes(declared_raw) if declared_raw is not None else None
     skeleton_used = armature.get("cd_game_path") if armature is not None else None
     channels = summarize_channels(td)
+    try:
+        from . import analysis
+        faces = analysis.face_bones_from_armature(armature)
+        classification = analysis.classify_channels(channels, scope=SCOPE_IMPORT,
+                                                    face_bones=faces)
+    except Exception:
+        classification = _default_classification(channels)
     events, phases = _events_from_action(action)
     record = {
         "schema": SCHEMA,
@@ -339,7 +370,7 @@ def from_import(action, path, data, header, td, armature=None):
             "ref_scale": float(lead.ref_scale) if lead.ref_scale is not None else None,
         },
         "channels": channels,
-        "classification": _default_classification(channels),
+        "classification": classification,
         "provenance": {"contexts": [], "blends": {}},
         "events": events,
         "phases": phases,
@@ -408,6 +439,10 @@ def _ensure_sections(data, action):
     data.setdefault("intrinsic", {})
     data.setdefault("channels", _legacy_channels(action))
     data.setdefault("classification", _default_classification(data["channels"]))
+    data["classification"].setdefault("scope", data["channels"].get("scope", SCOPE_IMPORT))
+    data["channels"].setdefault("scope", SCOPE_IMPORT if data.get("storage") == "structured"
+                                else SCOPE_LEGACY if data.get("storage") == "legacy_0.45.1"
+                                else SCOPE_IMPORT)
     prov = data.setdefault("provenance", {})
     prov.setdefault("contexts", [])
     prov.setdefault("blends", {})
@@ -688,30 +723,24 @@ def _compatibility(idx, clip_name, skeleton):
 
 
 def _record_graph(idx, root_contexts, skeleton, clip_names=None):
-    from . import actioncharts, packs
-    from .formats import motionblend, paac
+    from . import actioncharts, creatures, packs
     targets = None if clip_names is None else {name.lower() for name in clip_names}
-    parsed_charts = {}
-    parsed_blends = {}
     blend_summaries = {}
 
     def chart(path):
-        if path not in parsed_charts:
-            try:
-                parsed_charts[path] = paac.Chart.parse(actioncharts.game_bytes(idx, path))
-            except Exception:
-                parsed_charts[path] = None
-        return parsed_charts[path]
+        try:
+            return creatures.cached_chart(idx, path)
+        except Exception:
+            return None
 
     def blend(path):
-        if path not in parsed_blends:
-            try:
-                parsed = motionblend.parse(actioncharts.game_bytes(idx, path))
-                parsed_blends[path] = parsed
-                blend_summaries[path] = blend_summary(path, parsed)
-            except Exception:
-                parsed_blends[path] = None
-        return parsed_blends[path]
+        try:
+            parsed = creatures.cached_blend(idx, path)
+        except Exception:
+            return None
+        if path not in blend_summaries:
+            blend_summaries[path] = blend_summary(path, parsed)
+        return parsed
 
     by_clip = {}
     for root_ctx in root_contexts:
@@ -812,11 +841,6 @@ def _record_graph(idx, root_contexts, skeleton, clip_names=None):
                 "clip_path": clip_name,
                 "context": {
                     "kind": "character_record",
-                    "character": {
-                        "source": root_ctx.get("character_source"),
-                        "key": root_ctx.get("character_key"),
-                        "name": root_ctx.get("character_name"),
-                    },
                     "package": root_ctx.get("package"),
                     "package_slot": root_ctx.get("package_slot"),
                     "root_chart": root,
@@ -834,11 +858,27 @@ def _record_graph(idx, root_contexts, skeleton, clip_names=None):
     return by_clip, blend_summaries
 
 
+def _attach_character(entries, record):
+    out = []
+    for entry in entries:
+        context = dict(entry.get("context", {}))
+        context["character"] = {
+            "source": record.source,
+            "key": record.key,
+            "name": record.name,
+        }
+        item = dict(entry)
+        item["context"] = context
+        out.append(item)
+    return out
+
+
 def record_provenance(idx, catalog, record, clip_names=None):
     """Resolve CharacterInfo/package/chart/include/blend provenance contexts.
 
     Returns {"clips": {clip_name: [context entries]}, "blends": {path: summary}}.
-    Results are cached on the catalog per CharacterInfo record.
+    Structural graph results are cached per package/root context and shared
+    by every CharacterInfo record using the same package.
     """
     cache = getattr(catalog, "_clipdata_provenance", None)
     if cache is None:
@@ -855,9 +895,6 @@ def record_provenance(idx, catalog, record, clip_names=None):
                     "package": package_name,
                     "package_slot": slot_name,
                     "root_chart": _clean_path(chart_path),
-                    "character_source": record.source,
-                    "character_key": record.key,
-                    "character_name": record.name,
                 })
         if not root_contexts:
             cache[key] = ({"clips": {}, "blends": {}}, {})
@@ -868,8 +905,10 @@ def record_provenance(idx, catalog, record, clip_names=None):
             graph_cache = catalog._clipdata_graph_cache = {}
         if graph_key not in graph_cache:
             graph_cache[graph_key] = _record_graph(idx, root_contexts, skeleton_path)
-        clips_by, blends = graph_cache[graph_key]
-        cache[key] = ({"clips": _copy(clips_by), "blends": _copy(blends)}, graph_key)
+        raw_clips, blends = graph_cache[graph_key]
+        decorated = {name: _attach_character(entries, record)
+                     for name, entries in raw_clips.items()}
+        cache[key] = ({"clips": decorated, "blends": blends}, graph_key)
     data = cache[key][0]
     clips = data["clips"]
     if clip_names is not None:

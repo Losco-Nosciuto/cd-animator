@@ -221,22 +221,69 @@ def _rig_hashes(idx, skeleton):
     return cache[skeleton]
 
 
+_MISSING = object()
+
+
+def _cached_parse(idx, attr, path, parse):
+    """Cache one parsed chart/blend per pack index, including failures.
+
+    The Creature Browser's graph resolution and the metadata provenance
+    resolver share these caches, so selecting a record does not parse the
+    same charts and blends twice.
+    """
+    cache = getattr(idx, attr, None)
+    if cache is None:
+        cache = setattr(idx, attr, {}) or getattr(idx, attr)
+    cached = cache.get(path, _MISSING)
+    if cached is _MISSING:
+        try:
+            cached = parse(actioncharts.game_bytes(idx, path))
+        except Exception as exc:  # preserve the original failure for callers
+            cached = exc
+        cache[path] = cached
+    if isinstance(cached, Exception):
+        raise cached
+    return cached
+
+
+def cached_chart(idx, path):
+    return _cached_parse(idx, "_creature_chart_cache", path, paac.Chart.parse)
+
+
+def cached_blend(idx, path):
+    return _cached_parse(idx, "_creature_blend_cache", path, motionblend.parse)
+
+
 def _check_clip(idx, name, skeleton, rig_hashes):
     """Check keyed track hashes, then reject an existing declared skeleton that differs."""
+    cache = getattr(idx, "_creature_clip_check_cache", None)
+    if cache is None:
+        cache = idx._creature_clip_check_cache = {}
+    key = (skeleton, name)
+    if key in cache:
+        return cache[key]
     entry = idx.by_path.get(packs.MOTION + name + ".paa")
     if entry is None:
-        return ClipCheck("missing", reason="animation is not in the pack index")
+        result = ClipCheck("missing", reason="animation is not in the pack index")
+        cache[key] = result
+        return result
     try:
         _header, skeleton_name, tracks = paa_codec.read_track_headers(paz.read(entry))
     except _UNREADABLE as exc:
-        return ClipCheck("unreadable", reason=str(exc))
+        result = ClipCheck("unreadable", reason=str(exc))
+        cache[key] = result
+        return result
     keyed = [bone_hash for bone_hash, keys in tracks if keys]
     if not keyed:
-        return ClipCheck("empty", reason="no keyed bone tracks")
+        result = ClipCheck("empty", reason="no keyed bone tracks")
+        cache[key] = result
+        return result
     unknown = sum(bone_hash not in rig_hashes for bone_hash in keyed)
     if unknown:
-        return ClipCheck("rejected", len(keyed), len(keyed) - unknown, unknown,
-                         reason=f"{unknown}/{len(keyed)} tracks not in rig")
+        result = ClipCheck("rejected", len(keyed), len(keyed) - unknown, unknown,
+                           reason=f"{unknown}/{len(keyed)} tracks not in rig")
+        cache[key] = result
+        return result
     declared = ""
     if skeleton_name:
         declared = skeleton_name.decode("utf-8", "replace").strip().lower().replace("\\", "/")
@@ -244,9 +291,12 @@ def _check_clip(idx, name, skeleton, rig_hashes):
             candidate = packs.MODEL + declared
             declared = candidate if candidate in idx.by_path else declared
     if declared and declared in idx.by_path and declared != skeleton + ".pab":
-        return ClipCheck("rejected", len(keyed), len(keyed), 0, declared,
-                         f"animation declares a different skeleton: {declared}")
-    return ClipCheck("compatible", len(keyed), len(keyed), 0, declared)
+        result = ClipCheck("rejected", len(keyed), len(keyed), 0, declared,
+                           f"animation declares a different skeleton: {declared}")
+    else:
+        result = ClipCheck("compatible", len(keyed), len(keyed), 0, declared)
+    cache[key] = result
+    return result
 
 
 def resolve_animations(idx, roots, skeleton=None):
@@ -280,7 +330,7 @@ def resolve_animations(idx, roots, skeleton=None):
                 issues.add(f"Missing motion blend: {path}")
                 continue
             try:
-                blend = motionblend.parse(actioncharts.game_bytes(idx, path))
+                blend = cached_blend(idx, path)
                 names = [name.decode("ascii") for name in blend.root.values.get("_animationFileNames", [])]
             except _UNREADABLE as exc:
                 issues.add(f"Unreadable motion blend {path}: {exc}")
@@ -297,7 +347,7 @@ def resolve_animations(idx, roots, skeleton=None):
             visited.add(path)
             continue
         try:
-            chart = paac.Chart.parse(actioncharts.game_bytes(idx, path))
+            chart = cached_chart(idx, path)
         except _UNREADABLE as exc:
             issues.add(f"Unreadable action chart {path}: {exc}")
             visited.add(path)

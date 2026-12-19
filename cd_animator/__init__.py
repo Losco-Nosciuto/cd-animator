@@ -11,8 +11,8 @@ from bpy.types import AddonPreferences, Operator, OperatorFileListElement, UILis
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 from mathutils import Matrix
 
-from . import (actioncharts, anim, chains, clip, clipdata, cloth, convert, creature_browser, creatures, export, ik,
-               ingame, mesh, meta, mocap, packs, preview, retarget, skeleton, sounds, sway, voice)
+from . import (actioncharts, analysis, anim, chains, clip, clipdata, cloth, convert, creature_browser, creatures, export,
+               ik, ingame, inspector, mesh, meta, mocap, packs, preview, retarget, skeleton, sounds, sway, voice)
 from .formats import material, pac, paa_codec
 from .formats import sockets as sockets_format
 
@@ -2478,7 +2478,9 @@ class CDANIM_PT_panel(bpy.types.Panel):
         action = obj.animation_data.action if obj and obj.animation_data else None
         if action is not None and "cd_source" in action:
             box = self.layout.box()
-            box.label(text=action.name)
+            row = box.row()
+            row.label(text=action.name)
+            row.operator(inspector.CDANIM_OT_inspect_action.bl_idname, text="", icon="INFO")
             row = box.row()
             row.label(text=f"{int(action.frame_end)} frames, {action.frame_end / anim.FPS:.3f} s")
             row.operator(CDANIM_OT_set_length.bl_idname, text="", icon="PREVIEW_RANGE")
@@ -2544,7 +2546,7 @@ def _menu_import(self, context):
     self.layout.operator(CDANIM_OT_game_character.bl_idname, text="Crimson Desert character from the game")
 
 
-_classes = (*creature_browser.CLASSES, *preview.CLASSES, CDANIM_AP_prefs, CDANIM_PG_clip, CDANIM_UL_clips, CDANIM_OT_import_pab, CDANIM_OT_import_paa, CDANIM_OT_export_paa, CDANIM_OT_new_clip,
+_classes = (*creature_browser.CLASSES, *preview.CLASSES, *inspector.CLASSES, CDANIM_AP_prefs, CDANIM_PG_clip, CDANIM_UL_clips, CDANIM_OT_import_pab, CDANIM_OT_import_paa, CDANIM_OT_export_paa, CDANIM_OT_new_clip,
             CDANIM_OT_game_skeleton, CDANIM_OT_game_clip, CDANIM_OT_game_new_clip, CDANIM_OT_game_mesh, CDANIM_OT_import_pac, CDANIM_OT_game_character, CDANIM_OT_game_characters, CDANIM_OT_game_prop, CDANIM_OT_bake_chains, CDANIM_OT_ik_controls,
             CDANIM_OT_set_length, CDANIM_OT_make_loop, CDANIM_OT_end_on_idle, CDANIM_OT_event_add, CDANIM_OT_event_remove, CDANIM_UL_events, CDANIM_OT_tag_footsteps, CDANIM_OT_mocap, CDANIM_OT_retarget,
             CDANIM_OT_seat_rider, CDANIM_OT_unseat_rider, CDANIM_OT_remove_face, CDANIM_OT_send_to_game,

@@ -194,11 +194,14 @@ def test_import_metadata():
     report("keyframe_points" not in text and len(text) < 20000,
            "structured metadata stays compact in the Action")
     classification = data["classification"]
-    report(classification["structure"]["evidence_level"] == "verified"
-           and classification["structure"]["variable_channels"] == 3
-           and classification["function"]["label"] == "unknown"
-           and classification["function"]["evidence_level"] == "unknown",
-           "classification separates measured structure from unknown function")
+    report(classification["scope"] == clipdata.SCOPE_IMPORT
+           and classification["facts"]["evidence_level"] == "verified"
+           and classification["facts"]["variable_channels"] == 3
+           and classification["structure"]["label"] == "Partial Body"
+           and classification["function"]["label"] == "Partial Body"
+           and classification["function"]["evidence_level"] == "deduced"
+           and classification["hypotheses"] and classification["undecoded"],
+           "classification separates measured facts, hypotheses and structural deductions")
     report(data["events"]["loaded"] is True and len(data["events"]["items"]) == 1
            and near(data["events"]["items"][0]["begin"], 0.2)
            and data["events"]["items"][0]["type"] == 2
@@ -273,8 +276,9 @@ def test_legacy_fallback_and_merge():
            and data["channels"]["tracks"][0]["channels"]["rotation"]["keys"] == 2
            and data["channels"]["root_channels"][0]["name"] == "Bip01",
            "legacy channel structure is derived from cd_blocks without guessing variability")
-    report(data["classification"]["structure"]["evidence_level"] == "unknown"
-           and data["classification"]["function"]["label"] == "unknown"
+    report(data["classification"]["facts"]["evidence_level"] == "unknown"
+           and data["classification"]["structure"]["label"] == "Unknown"
+           and data["classification"]["function"]["label"] == "Unknown"
            and len(data["events"]["items"]) == 1 and len(data["phases"]["items"]) == 1,
            "legacy classification stays unknown and cd_meta events/phases are visible")
 
@@ -413,7 +417,10 @@ def test_persistence(imported, legacy_untouched):
            and after_imp["events"]["items"] == imported_before["events"]["items"]
            and after_imp["phases"]["items"] == imported_before["phases"]["items"],
            "structured intrinsic/channel/event/phase metadata survives reopen")
-    report(after_imp["provenance"] != {} and after_imp["classification"]["function"]["label"] == "unknown",
+    report(isinstance(after_imp["provenance"].get("contexts"), list)
+           and isinstance(after_imp["provenance"].get("blends"), dict)
+           and after_imp["classification"]["function"]["label"] == "Partial Body"
+           and after_imp["classification"]["scope"] == clipdata.SCOPE_IMPORT,
            "provenance and classification sections survive reopen")
     report(action_props(imp) == imported_props and action_props(leg) == legacy_props,
            "legacy cd_* properties remain unchanged across save/reopen")
