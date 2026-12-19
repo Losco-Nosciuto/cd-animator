@@ -2,7 +2,7 @@ schema_version = "1.0.0"
 
 id = "cd_animator"
 version = "0.46.0"
-release_tag = "0.46.0-rc.2"
+release_tag = "0.46.0-rc.3"
 name = "CD Animator"
 tagline = "Import and export Crimson Desert animation clips"
 maintainer = "Seth"

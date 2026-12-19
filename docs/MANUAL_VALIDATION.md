@@ -1,7 +1,7 @@
 # Protocollo di collaudo manuale M6
 
 Scopo: validare manualmente la build di collaudo CD Animator fork
-**`0.46.0-rc.2`** (manifest numerico `0.46.0`, implementazione M0–M6 congelata
+**`0.46.0-rc.3`** (manifest numerico `0.46.0`, implementazione M0–M6 congelata
 al commit `aa93be0`) prima di qualunque release finale, merge, push o
 pubblicazione.
 
@@ -9,26 +9,26 @@ pubblicazione.
 
 - Ambiente di riferimento: **Blender 5.3.0** (unica versione testata per questo
   fork); gioco Crimson Desert installato e leggibile in sola lettura.
-- Per questo collaudo la build `0.46.0-rc.2` è già installata nel profilo
+- Per questo collaudo la build `0.46.0-rc.3` è già installata nel profilo
   Blender 5.3 dell'utente al posto della precedente 0.45.1, rimossa dopo aver
   creato una copia ripristinabile (vedi
-  `docs/RELEASE_0.46.0-rc.2.md` e la sezione 7). Non eseguire ulteriori
+  `docs/RELEASE_0.46.0-rc.3.md` e la sezione 7). Non eseguire ulteriori
   installazioni definitive né modificare il backup della 0.45.1. Per provare
   in isolamento usare un profilo/portable separato.
 - Non salvare o modificare `Stambecco.blend` o altri file originali; usare solo
   copie temporanee e file `.blend` nuovi in una cartella di lavoro dedicata.
 - Non modificare gli archivi di gioco, le directory vecchie o i backup M0.
 - ZIP da collaudare:
-  `/tmp/opencode/m6-rc2-build-final/cd_animator-0.46.0-rc.2.zip`
+  `/tmp/opencode/m6-rc3-build-final/cd_animator-0.46.0-rc.3.zip`
   (copia persistente:
-  `/run/media/losco_nosciuto/AC5E62CD5E62903E/Programming/Backups/CDAnimator-0.46.0-rc.2-20261219-232511.zip`)
-  - dimensione: `302422` byte; 51 file;
+  `/run/media/losco_nosciuto/AC5E62CD5E62903E/Programming/Backups/CDAnimator-0.46.0-rc.3-20261220-000434.zip`)
+  - dimensione: `306879` byte; 51 file;
   - SHA-256:
-    `30bc5b163dd5f9e6e595f912326a01b0737debf77152727e17f2dfde6e03f40c`;
-  - manifest interno: `version = "0.46.0"`, `release_tag = "0.46.0-rc.2"`;
+    `8e92616a70d3091c9ed3b37a786cea26885cd07654370e2a650cfafbfdb3aaeb`;
+  - manifest interno: `version = "0.46.0"`, `release_tag = "0.46.0-rc.3"`;
   - verificare `sha256sum` (Linux) o `Get-FileHash -Algorithm SHA256`
     (PowerShell) prima di ogni ulteriore prova.
-- La build `0.46.0-rc.2` (include la correzione del soft lock multi-clip
+- La build `0.46.0-rc.3` (include la correzione del soft lock multi-clip
   riscontrato in rc.1) è già installata nel profilo produzione Blender 5.3;
   per un test su profilo pulito, installare lo ZIP zippato da
   **Edit > Preferences > Get Extensions > Install from Disk** in quel profilo
@@ -42,15 +42,15 @@ pubblicazione.
 1. Aprire Blender di prova (o il profilo con la build RC installata) e
    confermare in Preferences che l'estensione è caricata come `CD Animator`
    con versione numerica `0.46.0`; nel manifest/installazione verificare
-   `release_tag = "0.46.0-rc.2"` (lo ZIP di collaudo è
-   `cd_animator-0.46.0-rc.2.zip`).
+   `release_tag = "0.46.0-rc.3"` (lo ZIP di collaudo è
+   `cd_animator-0.46.0-rc.3.zip`).
 2. Aprire il pannello laterale N (3D Viewport) e verificare che siano presenti
    **Creature Browser**, i pulsanti di **Preview (reversible)** e l'icona info
    nell'Action attiva.
 3. Aprire **Window > Toggle System Console** (o log di avvio) e verificare
    assenza di traceback Python all'avvio/registrazione.
 
-Esito atteso: caricamento senza errori; versione numerica `0.46.0`, identità build `0.46.0-rc.2`.
+Esito atteso: caricamento senza errori; versione numerica `0.46.0`, identità build `0.46.0-rc.3`.
 
 ## 2. Creature Browser → import → metadati
 
@@ -136,6 +136,32 @@ Con lo stesso armature e i due clip importati:
 
 Esito atteso: tutte le preview sono reversibili, verificabili e non distruttive;
 nessuna modifica alle Action sorgente.
+
+## 3b. Animation Inspector UX (rc.3)
+
+1. Con un'Action importata attiva premere l'icona **info**
+   (`inspect_action`): verificare che il dialogo mostri in alto i pulsanti
+   **Copy Report to Clipboard**, **Copy JSON to Clipboard** e **Open in Text
+   Editor**, poi il riquadro **Summary** e sotto la lista dettagli
+   scorrevole. Scorrendo i dettagli i pulsanti e il Summary devono restare
+   visibili.
+2. Verificare nel Summary i campi: durata, classificazione/funzione (corrente
+   e snapshot import), displacement armature/world, velocità mean/median/max,
+   yaw netto e rotazioni 3D, continuità loop, staging points entry/exit e
+   conteggio finestre di contatto.
+3. Premere **Copy Report to Clipboard** e incollare in un editor esterno:
+   deve essere il report integrale (stessa lunghezza/hash, nessun taglio a
+   240 caratteri, sezioni finali inclusi i contesti di provenienza).
+4. Premere **Copy JSON to Clipboard** e incollare/validare con un parser JSON:
+   schema `cdanim.inspection`, `summary`, `import_snapshot`, `current_action`,
+   `motion` completi per analisi esterna.
+5. Premere **Open in Text Editor**: deve comparire un Text block
+   `CD Animator Inspector - <action>` con il report integrale, navigabile e
+   copiabile; premendo di nuovo deve aggiornare lo stesso blocco senza
+   duplicati (o aprire un Text Editor se non presente).
+6. I dettagli (eventi/fasi, contatti/gait, staging, blend, provenienza,
+   fatti/ipotesi/undecoded) restano tutti presenti; nessuna misura cinematica
+   è cambiata rispetto a rc.2.
 
 ## 4. Inspector: moto, eventi, contatti, staging, modifiche manuali
 
@@ -231,8 +257,8 @@ nuovi errori come regressioni distinte.
    temporanei solo dopo aver conservato log/screenshot.
 3. Verificare che l'installazione di produzione contenga la build di collaudo:
    `blender_manifest.toml` SHA-256
-   `583aceb3f9749f5231ba0e2a4f47f537ca808fd99f64c8a067ab499bf2e653c5`
-   (`version = "0.46.0"`, `release_tag = "0.46.0-rc.2"`); la vecchia 0.45.1 è
+   `8485cd473535277cd677e8bc13337666cfd6fc75323791762643e1cfa4b9113e`
+   (`version = "0.46.0"`, `release_tag = "0.46.0-rc.3"`); la vecchia 0.45.1 è
    stata rimossa ed è conservata ripristinabile in
    `/run/media/losco_nosciuto/AC5E62CD5E62903E/Programming/Backups/CDAnimator-installed-0.45.1-20261219-230819.tar.gz`
    (SHA-256

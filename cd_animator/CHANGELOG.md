@@ -1,4 +1,30 @@
-# CD Animator 0.46.0-rc.2
+# CD Animator 0.46.0-rc.3
+
+Validation candidate with the Animation Inspector UX additions. Blender
+manifest `version` remains the numeric `0.46.0` (`bl_info` `(0, 46, 0)`);
+`release_tag = "0.46.0-rc.3"` identifies this validation build. Analysis
+engine and cinematic measurements are unchanged.
+
+- Animation Inspector now starts with a **Summary** section showing duration,
+  current/import classification labels and evidence, root displacement in
+  armature/world spaces, mean/median/max speed, net effective yaw and 3D
+  rotations, loop continuity and entry/exit/contact staging points.
+- Added **Copy Report to Clipboard**: copies the complete report text with no
+  truncation (tested in the GUI clipboard with full length/hash match).
+- Added **Copy JSON to Clipboard**: copies complete structured data
+  (`cdanim.inspection` v1) containing the summary, import snapshot, live
+  Action measurement, motion/events/contact/staging measurements for external
+  analysis.
+- Added **Open in Text Editor**: writes the full report into a reusable Blender
+  Text block and opens it in a Text Editor (new window when none exists),
+  navigable and copyable on demand.
+- All detail sections remain available in full; the dialog keeps the copy/Open
+  buttons and Summary above a scrollable line UIList so the actions stay
+  visible while reading details.
+- Added `tests/check_inspector_ux.py`; existing analysis/motion/preview/M6
+  tests remain PASS. Known baseline debt remains unchanged.
+
+## 0.46.0-rc.2
 
 Validation candidate built from the frozen M0–M6 implementation, with a
 blocking import soft-lock fix. Blender manifest `version` remains the numeric

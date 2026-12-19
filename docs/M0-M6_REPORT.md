@@ -4,9 +4,9 @@ Data: 19 dicembre 2026.
 
 Branch: `feature/m1-m6` (base congelata `import/0.45.1-baseline` = `4dcba4b`).
 Implementazione M0–M6 congelata al commit `aa93be0` (versione storica `0.45.1`).
-Build di collaudo successiva all'approvazione M6: **`0.46.0-rc.2`**
-(manifest numerico `0.46.0`, `release_tag = "0.46.0-rc.2"`), dettagli in
-[RELEASE_0.46.0-rc.2.md](RELEASE_0.46.0-rc.2.md).
+Build di collaudo successiva all'approvazione M6: **`0.46.0-rc.3`**
+(manifest numerico `0.46.0`, `release_tag = "0.46.0-rc.3"`), dettagli in
+[RELEASE_0.46.0-rc.3.md](RELEASE_0.46.0-rc.3.md).
 Ambiente di validazione: Blender headless `5.3.0` (`02f0899d78e3`), profili
 isolati, `--factory-startup`, `PYTHONDONTWRITEBYTECODE=1`, fixture temporanee
 in `TMPDIR`; gioco letto in sola lettura.
@@ -213,13 +213,14 @@ definitiva.
 | M4 | `/tmp/opencode/m4-build-final/cd_animator-0.45.1.zip` | 277378 | 50 | `62ba9c105ae03c0501754b66ebfc2f3b84bb2d9fef01fb98ef8e9966ef8b4187` |
 | M5 | `/tmp/opencode/m5-build-final/cd_animator-0.45.1.zip` | 299703 | 51 | `33d6d9db713d9f97d6e4a0ef743b32ad873eda668a51f1c8c32929627081585d` |
 | **M6 (validazione storica)** | `/tmp/opencode/m6-build-final/cd_animator-0.45.1.zip` | **300648** | **51** | `04977b5ba759c3c64ce9cf175ff5e9d98df7a944e8738a6865f282e4e703dbf4` |
-| **0.46.0-rc.2 (collaudo manuale)** | `/tmp/opencode/m6-rc2-build-final/cd_animator-0.46.0-rc.2.zip` | **302422** | **51** | `30bc5b163dd5f9e6e595f912326a01b0737debf77152727e17f2dfde6e03f40c` |
+| **0.46.0-rc.3 (collaudo manuale)** | `/tmp/opencode/m6-rc3-build-final/cd_animator-0.46.0-rc.3.zip` | **306879** | **51** | `8e92616a70d3091c9ed3b37a786cea26885cd07654370e2a650cfafbfdb3aaeb` |
+| 0.46.0-rc.2 (superata da rc.3) | `/tmp/opencode/m6-rc2-build-final/cd_animator-0.46.0-rc.2.zip` | 302422 | 51 | `30bc5b163dd5f9e6e595f912326a01b0737debf77152727e17f2dfde6e03f40c` |
 | 0.46.0-rc.1 (superata da rc.2) | `/tmp/opencode/m6-rc1-build-final/cd_animator-0.46.0-rc.1.zip` | 301526 | 51 | `5467cb060dbe3d949a04c005494ec474b1671f8b51ffda8429cad69282ce35a6` |
 
 Lo ZIP storico M6 (0.45.1) è stato sostituito per il collaudo manuale dalla
-build confezionata `0.46.0-rc.2` (manifest numerico `0.46.0`), con backup
+build confezionata `0.46.0-rc.3` (manifest numerico `0.46.0`), con backup
 ripristinabile della 0.45.1 installata e installazione della RC in Blender
-5.3; vedere `docs/RELEASE_0.46.0-rc.2.md` e `docs/MANUAL_VALIDATION.md`.
+5.3; vedere `docs/RELEASE_0.46.0-rc.3.md` e `docs/MANUAL_VALIDATION.md`.
 
 ## 7. Debito tecnico e valutazione release
 
@@ -254,12 +255,12 @@ Nessuno dei 10 fallimenti è stato modificato o corretto in M0–M6.
   `SHA256SUMS.tsv` verificato; nessun push/merge/release/tag/PR; branch
   `feature/m1-m6` con commit locali; base `import/0.45.1-baseline` invariata.
 - Dopo l'approvazione M6 (fase packaging rc.1): la 0.45.1 installata è stata
-  salvata in backup ripristinabile e rimossa; la build `0.46.0-rc.2` è stata
+  salvata in backup ripristinabile e rimossa; la build `0.46.0-rc.3` è stata
   installata in Blender 5.3. Il backup M0 è rimasto invariato.
 
 ## 9. Prossimo passo consigliato
 
-1. Eseguire il collaudo manuale della build `0.46.0-rc.2` (già installata in
+1. Eseguire il collaudo manuale della build `0.46.0-rc.3` (già installata in
    Blender 5.3 dopo backup/rimozione della 0.45.1) seguendo
    `docs/MANUAL_VALIDATION.md`; usare la copia ripristinabile 0.45.1 solo in
    caso di rollback.

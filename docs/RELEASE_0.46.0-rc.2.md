@@ -1,3 +1,8 @@
+> **Superata da `0.46.0-rc.3`** (correzione UX dell'Animation Inspector;
+> il bugfix soft lock multi-clip resta incluso). Per il collaudo usare
+> `docs/RELEASE_0.46.0-rc.3.md` e `cd_animator-0.46.0-rc.3.zip`; questa
+> scheda resta come riferimento storico.
+
 # Build di collaudo 0.46.0-rc.2
 
 Data: 19 dicembre 2026.

@@ -146,12 +146,12 @@ Dettaglio in `docs/TECH_DEBT_BASELINE.md`:
 - Nota: questo era lo ZIP storico della validazione M6 (versione `0.45.1`,
   nessuna installazione eseguita in quella fase), congelato al commit
   `aa93be0`. Dopo l'approvazione M6 l'implementazione è stata congelata e
-  confezionata come build di collaudo **`0.46.0-rc.2`** (manifest numerico
-  `0.46.0`, `release_tag = "0.46.0-rc.2"`, ZIP
-  `/tmp/opencode/m6-rc2-build-final/cd_animator-0.46.0-rc.2.zip`, SHA-256
-  `30bc5b163dd5f9e6e595f912326a01b0737debf77152727e17f2dfde6e03f40c`) e
+  confezionata come build di collaudo **`0.46.0-rc.3`** (manifest numerico
+  `0.46.0`, `release_tag = "0.46.0-rc.3"`, ZIP
+  `/tmp/opencode/m6-rc3-build-final/cd_animator-0.46.0-rc.3.zip`, SHA-256
+  `8e92616a70d3091c9ed3b37a786cea26885cd07654370e2a650cfafbfdb3aaeb`) e
   installata in Blender 5.3 dopo backup/rimozione della 0.45.1; dettagli in
-  `docs/RELEASE_0.46.0-rc.2.md`.
+  `docs/RELEASE_0.46.0-rc.3.md`.
 - Protocollo manuale: `docs/MANUAL_VALIDATION.md`.
 - Coordinate/unità/tolleranze/segni: `docs/COORDINATES_UNITS.md`.
 

@@ -1,7 +1,7 @@
 # Sistemi di coordinate, unità, tolleranze e convenzioni dei segni
 
 Documento di riferimento per CD Animator fork M0–M6 (build di collaudo
-`0.46.0-rc.2`, manifest numerico `0.46.0`, validato su Blender 5.3.0 headless;
+`0.46.0-rc.3`, manifest numerico `0.46.0`, validato su Blender 5.3.0 headless;
 implementazione M0–M6 congelata al commit `aa93be0`). Descrive ciò che il codice misura e mostra; dove un
 dato non è decodificato viene dichiarato esplicitamente.
 
