@@ -12,7 +12,7 @@ from bpy_extras.io_utils import ExportHelper, ImportHelper
 from mathutils import Matrix
 
 from . import (actioncharts, analysis, anim, chains, clip, clipdata, cloth, convert, creature_browser, creatures, export,
-               ik, ingame, inspector, mesh, meta, mocap, packs, preview, retarget, skeleton, sounds, sway, voice)
+               ik, ingame, inspector, mesh, meta, mocap, motion, packs, preview, retarget, skeleton, sounds, sway, voice)
 from .formats import material, pac, paa_codec
 from .formats import sockets as sockets_format
 

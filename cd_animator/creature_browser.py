@@ -581,6 +581,8 @@ class CDANIM_OT_creature_browser(Operator):
                                  icon="INFO")
                     for line in inspector.component_lines(info["classification"]):
                         layout.label(text=line[:240])
+                    for line in inspector.source_motion_lines(info.get("motion")):
+                        layout.label(text=line[:240])
                     for item in info["classification"].get("hypotheses", [])[:4]:
                         if isinstance(item, dict):
                             layout.label(text=f"  hypothesis [{item.get('evidence_level', 'unknown')}]: "

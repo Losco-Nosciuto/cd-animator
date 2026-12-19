@@ -343,6 +343,12 @@ def from_import(action, path, data, header, td, armature=None):
     except Exception:
         classification = _default_classification(channels)
     events, phases = _events_from_action(action)
+    try:
+        from . import motion
+        source_motion = motion._json_safe(
+            motion.source_motion_summary(td, header, max_samples=120))
+    except Exception:
+        source_motion = None
     record = {
         "schema": SCHEMA,
         "schema_version": SCHEMA_VERSION,
@@ -374,6 +380,7 @@ def from_import(action, path, data, header, td, armature=None):
         "provenance": {"contexts": [], "blends": {}},
         "events": events,
         "phases": phases,
+        "source_motion": source_motion,
     }
     write(action, record)
     return record
@@ -417,6 +424,7 @@ def _legacy_record(action):
         "provenance": {"contexts": [], "blends": {}},
         "events": events,
         "phases": phases,
+        "source_motion": None,
     }
 
 
@@ -449,6 +457,7 @@ def _ensure_sections(data, action):
     events, phases = _events_from_action(action)
     data["events"] = events
     data["phases"] = phases
+    data.setdefault("source_motion", None)
     return data
 
 

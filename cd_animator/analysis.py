@@ -27,7 +27,7 @@ from . import clipdata
 from .formats import paa as paa_format
 from .formats import paa_codec
 
-ANALYSIS_VERSION = 1
+ANALYSIS_VERSION = 2
 SCOPE_IMPORT = "import_source_snapshot"
 SCOPE_CURRENT = "current_action"
 SCOPE_SOURCE_ON_DEMAND = "source_clip_on_demand"
@@ -43,6 +43,11 @@ MAIN_REGIONS = ("trunk", "head", "left_arm", "right_arm", "left_leg", "right_leg
 def clear_cache():
     SOURCE_CACHE.clear()
     ACTION_CACHE.clear()
+    try:
+        from . import motion
+        motion.clear_cache()
+    except Exception:
+        pass
 
 
 def cache_info():
@@ -615,6 +620,12 @@ def inspect_clip(idx, clip_name, skeleton=None, contexts=None, use_cache=True):
     faces = _skeleton_face_bones(idx, skeleton)
     classification = classify_channels(channels, scope=SCOPE_SOURCE_ON_DEMAND,
                                         face_bones=faces, contexts=contexts)
+    try:
+        from . import motion
+        motion_result = motion.measure_source_td(td, header)
+    except Exception as exc:
+        motion_result = {"scope": SCOPE_SOURCE_ON_DEMAND, "measurement": "decoded_source_keys",
+                         "error": str(exc)}
     result = {
         "scope": SCOPE_SOURCE_ON_DEMAND,
         "clip_path": clip_name,
@@ -632,6 +643,7 @@ def inspect_clip(idx, clip_name, skeleton=None, contexts=None, use_cache=True):
         },
         "channels": channels,
         "classification": classification,
+        "motion": motion_result,
     }
     if use_cache:
         _remember(SOURCE_CACHE, key, _copy(result))

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import bpy
 
-from . import analysis, clipdata
+from . import analysis, clipdata, motion
 
 
 def _component_lines(classification):
@@ -41,6 +41,200 @@ def _component_lines(classification):
 
 
 component_lines = _component_lines
+
+
+def _n(value, digits=3):
+    if value is None:
+        return "?"
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, (int, float)):
+        return f"{value:.{digits}f}".rstrip("0").rstrip(".")
+    return str(value)
+
+
+def _vec_text(value, digits=3):
+    if not isinstance(value, (list, tuple)) or len(value) < 3:
+        return "?"
+    return "(" + ", ".join(_n(float(v), digits) for v in value[:3]) + ")"
+
+
+def _metrics_brief(metrics, *, space_label=None):
+    if not metrics:
+        return "none"
+    orient = metrics.get("orientation") or {}
+    parts = [
+        f"net {_vec_text(metrics.get('net_displacement'))} (len {_n(metrics.get('net_displacement_length'))})",
+        f"path {_n(metrics.get('path_length'))}",
+        f"mean/max speed {_n((metrics.get('speed') or {}).get('mean'))}/{_n((metrics.get('speed') or {}).get('max'))}",
+    ]
+    if orient:
+        parts.append(f"net rot {_n(orient.get('net_rotation_deg'), 2)}°")
+        parts.append(f"accum rot {_n(orient.get('accumulated_3d_rotation_deg'), 2)}°")
+        if "effective_yaw_deg" in orient:
+            parts.append(f"yaw {_n(orient.get('effective_yaw_deg'), 2)}°")
+    if space_label:
+        parts.insert(0, space_label)
+    return " · ".join(parts)
+
+
+def source_motion_lines(motion_info):
+    """Readable raw source-key motion summary for on-demand clip analysis."""
+    lines = []
+    if not isinstance(motion_info, dict):
+        return ["  source motion: unavailable"]
+    if motion_info.get("error"):
+        return [f"  source motion unavailable: {motion_info['error']}"]
+    units = motion_info.get("units", {})
+    lines.append(f"  source raw space: {motion_info.get('measurement')} "
+                 f"· units: {units.get('space', 'source key units')} "
+                 f"· meter assumption: {_n(units.get('assumed_meter', False))}")
+    roots = motion_info.get("root_channels", {})
+    for name, data in roots.items():
+        if not data.get("present"):
+            lines.append(f"  source root {name}: no decoded root keys")
+        else:
+            lines.append(f"  source root {name}: rot_keys={data.get('rotation_keys')} "
+                         f"pos_keys={data.get('position_keys')} · "
+                         + _metrics_brief(data.get("metrics")))
+    seam = motion_info.get("loop_seam_raw") or {}
+    lines.append(f"  source raw seam: max position gap {_n(seam.get('max_position_gap_source_units'))} "
+                 f"source units · max rotation gap {_n(seam.get('max_rotation_gap_deg'), 2)}° "
+                 f"· keyed tracks {seam.get('keyed_tracks')}")
+    evidence = motion_info.get("evidence", {})
+    for item in evidence.get("verified", [])[:2]:
+        lines.append(f"  source verified: {item}")
+    for item in evidence.get("undecoded", [])[:3]:
+        lines.append(f"  source undecoded/unknown: {item}")
+    return lines
+
+
+def motion_lines(result, limit=6):
+    """Readable diagnostic lines for motion, events, contacts and blends."""
+    if not isinstance(result, dict):
+        return ["  motion inspection unavailable"]
+    lines = []
+    units = result.get("units", {})
+    lines.append("  spaces/units (no implicit metre conversion, no source recompute):")
+    lines.append("    source clip keys: raw decoded key units; snapshot in Action: "
+                 + ("yes" if (units.get("source_clip_units") or {}).get("raw_snapshot_available") else "no/legacy"))
+    lines.append("    pose-basis curves: " + str((units.get("pose_basis_curve_values") or {}).get("label")))
+    lines.append("    armature-local: " + str((units.get("armature_local") or {}).get("label")))
+    lines.append("    Blender world: " + str((units.get("blender_world") or {}).get("label")))
+    lines.append(f"    object scale {_vec_text(units.get('object_scale'))} · location "
+                 f"{_vec_text(units.get('object_location'))} · up axis {_vec_text(units.get('up_axis'))} "
+                 f"· meter assumption {_n(units.get('meter_assumption', False))} "
+                 f"· source ref_scale {units.get('source_ref_scale')} applied "
+                 f"{_n(units.get('source_ref_scale_applied', False))}")
+    src = result.get("source_snapshot")
+    if isinstance(src, dict):
+        lines.append("  source snapshot raw root channels:")
+        for name, data in (src.get("root_channels") or {}).items():
+            if data.get("present"):
+                lines.append(f"    {name}: " + _metrics_brief(data.get("metrics")))
+    root = result.get("root_motion", {})
+    lines.append(f"  root motion: legacy travels rule {_n(root.get('legacy_travels_rule'))} "
+                 f"· selected carrier {root.get('selected_carrier')} "
+                 f"· missing {root.get('missing_root_bones') or []}")
+    for name, data in (root.get("travel_carriers") or {}).items():
+        if not data.get("present"):
+            lines.append(f"    {name}: not in armature")
+            continue
+        curve_m = data.get("source_curve_metrics")
+        if curve_m:
+            lines.append(f"    {name} pose-basis source-key values: " + _metrics_brief(curve_m))
+        lines.append(f"    {name} armature-local: " + _metrics_brief(data.get("armature")))
+        lines.append(f"    {name} Blender world: " + _metrics_brief(data.get("world")))
+    local_vel = root.get("local_velocity_armature")
+    if local_vel:
+        lines.append(f"    local body-frame velocity: forward {_n(local_vel.get('mean_forward_speed'))} "
+                     f"u/s · right {_n(local_vel.get('mean_right_speed'))} u/s "
+                     f"(coordinate convention: {local_vel.get('basis_note')})")
+    skel = result.get("skeletal_motion", {})
+    lines.append(f"  skeletal motion: reference bone {skel.get('reference_bone')}")
+    if skel.get("reference_armature"):
+        lines.append("    reference armature-local: " + _metrics_brief(skel["reference_armature"]))
+    if skel.get("reference_world"):
+        lines.append("    reference Blender world: " + _metrics_brief(skel["reference_world"]))
+    if skel.get("pelvis_relative_to_root"):
+        lines.append("    pelvis relative to root Bip01: "
+                     + _metrics_brief(skel["pelvis_relative_to_root"]))
+    loop = result.get("loop_continuity", {})
+    lines.append(f"  loop continuity: {loop.get('seam_status')} "
+                 f"· max pose gap {_n(loop.get('max_bone_position_gap_armature'))} armature units "
+                 f"({loop.get('max_bone_position_gap_bone')}) · max rotation gap "
+                 f"{_n(loop.get('max_bone_rotation_gap_deg'), 2)}° ({loop.get('max_bone_rotation_gap_bone')}) "
+                 f"· world seam velocity jump {_n(loop.get('seam_velocity_jump_world'))} units/s")
+    events = result.get("events", {})
+    lines.append(f"  Events/Phases (raw cd_meta, loaded={_n(events.get('loaded'))}): "
+                 f"events {events.get('event_count')} · beyond duration {events.get('events_beyond_duration')} "
+                 f"· degenerate {events.get('degenerate_event_count')} "
+                 f"· unknown types {events.get('unknown_type_event_count')} "
+                 f"· phases {events.get('phase_count')} · phase b values {events.get('phase_b_values')} "
+                 f"(complete 0..3 {_n(events.get('phase_b_complete_0_3'))}; semantics unknown/candidate)")
+    for item in events.get("raw_events", [])[:3]:
+        lines.append(f"    event type {item.get('type')} [{item.get('legacy_label')}, "
+                     f"semantics {item.get('semantic_status')}] "
+                     f"{_n(item.get('begin_s'))}..{_n(item.get('end_s'))} s"
+                     + (" · beyond duration" if item.get("beyond_duration") else "")
+                     + (" · degenerate" if item.get("degenerate_full_duration") else ""))
+    contacts = result.get("contacts", {})
+    lines.append(f"  contacts/gait (world space; heuristic speed/height thresholds): "
+                 f"bones {contacts.get('available_bones')} · thresholds "
+                 f"{contacts.get('thresholds', {}).get('speed_threshold_world_units_per_s')} u/s "
+                 f"or {contacts.get('thresholds', {}).get('relative_speed_fraction_of_foot_median')}×foot median, "
+                 f"{contacts.get('thresholds', {}).get('height_tolerance_world_units')} u")
+    for name, data in (contacts.get("feet") or {}).items():
+        lines.append(f"    {name}: intervals {data.get('contact_interval_count')} · duty "
+                     f"{_n(data.get('duty_factor'))} · height range {_n(data.get('height_range'))} "
+                     f"· median/max speed {_n(data.get('median_speed'))}/{_n(data.get('max_speed'))}")
+    lr = contacts.get("left_right")
+    if lr:
+        lines.append(f"    gait L/R: both {_n(lr.get('both_contact_fraction'))} · alternation ratio "
+                     f"{_n(lr.get('alternation_ratio'))} · corr0 {_n(lr.get('contact_correlation_at_zero'))} "
+                     f"· best lag {lr.get('best_lag_frames')} frames "
+                     f"(corr {_n(lr.get('best_lag_correlation'))})")
+    alignment = contacts.get("event_alignment") or {}
+    lines.append(f"    event alignment: checked {alignment.get('checked_count')} · consistent "
+                 f"{alignment.get('consistent')} · contradictions {alignment.get('contradictions')} "
+                 f"· unknown semantics {alignment.get('unknown_semantics')}")
+    contradictions = [item for item in alignment.get("items", [])
+                      if str(item.get("legacy_label_check")).startswith("contradicts_")][:3]
+    for item in contradictions:
+        measured = item.get("measured") or {}
+        lines.append(f"      contradiction type {item.get('type')} ({item.get('legacy_label')}): "
+                     f"measured relative speed {measured.get('relative_speed_class')} "
+                     f"(median {_n(measured.get('median_speed'))} vs clip median "
+                     f"{_n(measured.get('overall_median_speed'))})")
+    blend = result.get("blend_parameters", {})
+    observations = blend.get("observations") or []
+    lines.append(f"  blend parameters (Right/Forward/TurningSpeed): {len(observations)} observations "
+                 f"· correlations {len(blend.get('correlations') or [])} (deduced relation, runtime use unverified)")
+    for obs in observations[:limit]:
+        named = obs.get("named_parameters") or {}
+        lines.append(f"    {str(obs.get('blend')).rsplit('/', 1)[-1]} slot {obs.get('slot')} "
+                     f"example {obs.get('example_index')} dims {obs.get('dimensions')} "
+                     f"· Right {named.get('right')} Forward {named.get('forward')} Turning {named.get('turning')}")
+        for dim, comp in (obs.get("comparisons") or {}).items():
+            for key, row in comp.items():
+                if key.startswith("vs_"):
+                    lines.append(f"      {dim} {key[3:]}: feature {_n(row.get('feature'))} "
+                                 f"ratio {_n(row.get('ratio_parameter_over_feature'))} "
+                                 f"sign_agree {_n(row.get('sign_agreement'))}")
+    for corr in (blend.get("correlations") or [])[:limit]:
+        lines.append(f"    correlation {str(corr.get('blend')).rsplit('/', 1)[-1]} "
+                     f"{corr.get('dimension')} vs {corr.get('feature')}: r="
+                     f"{_n(corr.get('pearson_r'))} (n={corr.get('count')})")
+    evidence = result.get("evidence", {})
+    lines.append("  measured evidence/hypotheses/undecoded:")
+    for item in evidence.get("verified", [])[:3]:
+        lines.append(f"    verified: {item}")
+    for item in evidence.get("hypotheses", [])[:3]:
+        if isinstance(item, dict):
+            lines.append(f"    hypothesis [{item.get('evidence_level', 'unknown')}]: {item.get('statement')}")
+    for item in evidence.get("undecoded", [])[:5]:
+        lines.append(f"    undecoded/unknown: {item}")
+    return lines
 
 
 def provenance_lines(contexts, blends=None, limit=5):
@@ -144,6 +338,12 @@ def action_report(obj, action):
     lines += _component_lines(current.get("classification", {}))
     lines.append(f"  non-bone F-Curves ignored for bone-channel counts: "
                  f"{current.get('channels', {}).get('non_bone_fcurves', 0)}")
+    lines += ["", "Motion, events, contact/gait and blend diagnostics (measured; hypotheses kept separate):"]
+    try:
+        motion_result = motion.measure_action(obj, action, stored=stored)
+        lines += motion_lines(motion_result)
+    except (ValueError, KeyError, AttributeError, TypeError, RuntimeError) as exc:
+        lines.append(f"  motion inspection unavailable: {exc}")
     lines += ["", "Verified facts vs hypotheses vs undecoded:"]
     facts = current.get("classification", {}).get("facts", {})
     lines.append(f"  verified: measurement={facts.get('measurement')} "
@@ -168,9 +368,9 @@ def action_report_text(obj, action):
 
 
 class CDANIM_OT_inspect_action(bpy.types.Operator):
-    """Show import snapshot, live Action measurement and provenance contexts"""
+    """Show import snapshot, live Action measurement, motion/events and provenance contexts"""
     bl_idname = "cd_animator.inspect_action"
-    bl_label = "Inspect animation metadata"
+    bl_label = "Inspect animation metadata and motion"
     bl_options = {"INTERNAL"}
 
     report_text: bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"})

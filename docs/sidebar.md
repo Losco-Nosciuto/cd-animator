@@ -57,11 +57,17 @@ Until you press Send to game or the refresh button, the list says "Check the gam
 ## The selected armature
 
 The bottom of the tab shows what the selected armature plays. The info button
-beside an imported action's name opens **Inspect animation metadata**: it
-shows the import snapshot stored in the clip metadata, the live measurement of
-the current Action's F-Curves (so manual edits are not hidden), every retained
-provenance context, and separate verified facts, hypotheses and undecoded
-information.
+beside an imported action's name opens **Inspect animation metadata and
+motion**: it shows the import snapshot stored in the clip metadata, the live
+measurement of the current Action's F-Curves (so manual edits are not hidden),
+raw source/armature/Blender-world spaces with object scale kept separate,
+root-motion vs skeletal motion, displacement/path/velocity/yaw/full rotation,
+loop seam continuity, raw `cd_meta` events/phases with unknown semantics,
+heuristic foot-contact/gait and event alignment, measured
+Right/Forward/TurningSpeed comparisons, every retained provenance context, and
+separate verified facts, hypotheses and undecoded information. Units are not
+converted to metres implicitly; runtime controller behavior and event/phase
+semantics beyond measurements remain marked unknown.
 
 ### Preview
 

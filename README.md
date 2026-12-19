@@ -66,7 +66,8 @@ presents the verified asset and animation associations.
    contexts** lists every retained context with direct nodes, include chains,
    blend slots/examples and compatibility; **Show source clip analysis**
    decodes only the selected clip on demand and labels measured facts,
-   structural hypotheses and undecoded information separately.
+   structural hypotheses and undecoded information separately, including the
+   raw source-unit root-channel motion snapshot.
 4. Use **Find animation** and the combinable **Package slot** / **Direct** /
    **Included chart** / **Motion blend** / **Folder candidates** filters to
    narrow the current list. Selection buttons: **Select all**, **Deselect
@@ -88,6 +89,16 @@ presents the verified asset and animation associations.
 6. Counts and reference diagnostics are shown above the animation list.
    Missing/changed references or excluded rig-incompatible tracks are
    reported without hiding the direct/inherited provenance.
+
+The active Action's info button opens **Inspect animation metadata and
+motion**: in addition to the import snapshot, live Action measurement and
+provenance contexts, it reports raw source/armature/world spaces with object
+scale kept separate, root vs skeletal displacement, path length, velocities,
+effective yaw and full 3D rotation, loop seam continuity, raw `cd_meta`
+events/phases with unknown semantics, heuristic foot-contact/gait alignment,
+and measured Right/Forward/TurningSpeed comparisons marked as deduced rather
+than runtime proof. No units are converted to metres implicitly and no game
+controller/foot-locking engine is implemented.
 
 Parser additions in this fork support the named-header StaticInfo table
 layout seen in newer/DLC `CharacterInfo` tables, the newer compact PAAC node
