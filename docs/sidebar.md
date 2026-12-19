@@ -71,7 +71,12 @@ modes that snapshot and restore the scene, pose, Action/slot and NLA state:
 | End preview (restore) | Ends the active preview and restores the previous Action, slot, NLA tracks/strips, pose, object transform, frame, scene range and FPS. |
 
 While a preview is open the box names its mode and shows **End preview
-(restore)**. Deleting Blender's undo history or opening another file drops
+(restore)**. Saving or Save As while a preview is open writes the
+pre-preview baseline to the file (no temporary NLA tracks, poses, scene range
+or other transient changes) and resumes the live preview after the save;
+reopening the file shows that clean baseline. Pressing Undo during a preview
+closes the preview first and returns to the baseline, and Redo does not
+resurrect a closed preview. Opening another file or undoing/redoing invalidates
 stale preview snapshots instead of applying them to the new file; disabling
 the add-on restores open previews where possible.
 

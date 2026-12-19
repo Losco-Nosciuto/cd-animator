@@ -273,8 +273,8 @@ def _snapshot_pose(armature):
 
 
 class _Snapshot:
-    def __init__(self, armature, scene):
-        self.scene = _snapshot_scene(scene)
+    def __init__(self, armature, scene, scene_state=None):
+        self.scene = scene_state if scene_state is not None else _snapshot_scene(scene)
         self.object = _snapshot_object(armature)
         self.pose = _snapshot_pose(armature)
         self.animation = _snapshot_animation(armature)
@@ -298,12 +298,101 @@ class _OverlayState:
     explicit_end: bool
 
 
+@dataclass
+class _SceneCoord:
+    scene: object
+    baseline: _SceneState
+    sessions: list
+    order: list
+
+
 # ---------------------------------------------------------------------------
 # Live sessions and lifecycle handlers
 # ---------------------------------------------------------------------------
 
 _SESSIONS = []
+_SAVE_SUSPENDED = []
+_SCENE_COORDS = {}
 _HANDLERS_INSTALLED = False
+
+
+def _scene_coord(scene):
+    """Shared baseline for all open sessions on one scene."""
+    key = scene.as_pointer()
+    coord = _SCENE_COORDS.get(key)
+    if coord is not None:
+        try:
+            if coord.scene == scene:
+                return coord
+        except ReferenceError:
+            pass
+    coord = _SceneCoord(scene, _snapshot_scene(scene), [], [])
+    _SCENE_COORDS[key] = coord
+    return coord
+
+
+def _scene_state_write(state, restore_frame):
+    scene = state.scene
+    try:
+        scene.render.fps = state.fps
+        scene.render.fps_base = state.fps_base
+        scene.frame_start = state.frame_start
+        scene.frame_end = state.frame_end
+        scene.frame_step = state.frame_step
+        if hasattr(scene, "use_preview_range"):
+            scene.use_preview_range = state.use_preview_range
+            if hasattr(scene, "frame_preview_start"):
+                scene.frame_preview_start = state.preview_start
+                scene.frame_preview_end = state.preview_end
+            else:
+                if hasattr(scene, "preview_start"):
+                    scene.preview_start = state.preview_start
+                if hasattr(scene, "preview_end"):
+                    scene.preview_end = state.preview_end
+    except (AttributeError, RuntimeError, TypeError):
+        pass
+    if restore_frame:
+        try:
+            scene.frame_set(int(state.frame_current), subframe=float(state.frame_subframe))
+        except (AttributeError, TypeError, RuntimeError):
+            try:
+                scene.frame_current = state.frame_current
+            except (AttributeError, RuntimeError):
+                pass
+
+
+def _apply_scene_presentation(session, coord):
+    """Restore the scene fields owned by the newest live preview session, or
+    the shared baseline when no preview presentation remains."""
+    coord.order[:] = [s for s in coord.order
+                      if not s._closed and not s._suspended_for_save
+                      and s._scene_presentation is not None and s in coord.sessions]
+    if not coord.order:
+        _scene_state_write(coord.baseline, True)
+        return
+    top = coord.order[-1]
+    pres = top._scene_presentation
+    state = _SceneState(
+        scene=coord.scene,
+        frame_current=coord.baseline.frame_current,
+        frame_subframe=coord.baseline.frame_subframe,
+        frame_start=pres["frame_start"],
+        frame_end=pres["frame_end"],
+        frame_step=coord.baseline.frame_step,
+        use_preview_range=coord.baseline.use_preview_range,
+        preview_start=coord.baseline.preview_start,
+        preview_end=coord.baseline.preview_end,
+        fps=pres["fps"],
+        fps_base=pres["fps_base"],
+    )
+    _scene_state_write(state, False)
+    # Keep the currently displayed frame; clear any stale frame state only
+    # when closing down to no active preview above.
+    try:
+        coord.scene.frame_set(int(coord.scene.frame_current),
+                              subframe=float(getattr(coord.scene, "frame_subframe", 0.0)))
+    except (AttributeError, TypeError, RuntimeError):
+        pass
 
 
 def active_session(armature=None):
@@ -335,19 +424,74 @@ def restore_all():
 
 def _drop_sessions():
     for session in list(_SESSIONS):
+        coord = getattr(session, "_scene_coord", None)
+        if coord is not None and session in coord.sessions:
+            coord.sessions.remove(session)
+        if coord is not None and session in coord.order:
+            coord.order.remove(session)
         session._closed = True
+        session._suspended_for_save = False
+        session._scene_coord = None
+        session._scene_presentation = None
         session._temp_tracks = []
         session._overlay = None
         session._snapshot = None
     _SESSIONS.clear()
+    _SAVE_SUSPENDED.clear()
+    _SCENE_COORDS.clear()
+
+
+def _resume_saved_sessions():
+    sessions = list(_SAVE_SUSPENDED)
+    _SAVE_SUSPENDED.clear()
+    for session in sessions:
+        try:
+            session._resume_after_save()
+        except Exception as exc:
+            session.problems.append(f"resume after save failed: {exc}")
+
+
+@bpy.app.handlers.persistent
+def _on_save_pre(*_args):
+    # Restore the pre-preview state while Blender writes the file; save_post
+    # re-applies the live preview so the UI continues where it was. Capture
+    # every session's live scene frame before any session restores a shared
+    # scene.
+    _SAVE_SUSPENDED.clear()
+    pending = []
+    for session in list(_SESSIONS):
+        request = session._preview_request()
+        if request is None:
+            continue
+        ui = (int(session.scene.frame_current),
+              float(getattr(session.scene, "frame_subframe", 0.0)))
+        pending.append((session, request, ui))
+    for session, request, ui in pending:
+        try:
+            if session._suspend_for_save(request, ui):
+                _SAVE_SUSPENDED.append(session)
+        except Exception as exc:
+            session.problems.append(f"save suspend failed: {exc}")
+
+
+@bpy.app.handlers.persistent
+def _on_save_post(*_args):
+    _resume_saved_sessions()
+
+
+@bpy.app.handlers.persistent
+def _on_save_post_fail(*_args):
+    _resume_saved_sessions()
 
 
 @bpy.app.handlers.persistent
 def _on_load_pre(_dummy=None):
+    _SAVE_SUSPENDED.clear()
     try:
         restore_all()
     except Exception:
         _drop_sessions()
+    _SAVE_SUSPENDED.clear()
 
 
 @bpy.app.handlers.persistent
@@ -357,6 +501,25 @@ def _on_load_post(_dummy=None):
 
 @bpy.app.handlers.persistent
 def _on_exit_pre(_dummy=None):
+    _SAVE_SUSPENDED.clear()
+    try:
+        restore_all()
+    except Exception:
+        _drop_sessions()
+
+
+@bpy.app.handlers.persistent
+def _on_undo_pre(_dummy=None):
+    # Leave the preview before Blender swaps the undo state: preview changes
+    # are not undo steps, so the file returns to its pre-preview baseline.
+    try:
+        restore_all()
+    except Exception:
+        _drop_sessions()
+
+
+@bpy.app.handlers.persistent
+def _on_redo_pre(_dummy=None):
     try:
         restore_all()
     except Exception:
@@ -379,10 +542,15 @@ def _install_handlers():
     if _HANDLERS_INSTALLED:
         return
     pairs = (
+        (bpy.app.handlers.save_pre, _on_save_pre),
+        (bpy.app.handlers.save_post, _on_save_post),
+        (bpy.app.handlers.save_post_fail, _on_save_post_fail),
         (bpy.app.handlers.load_pre, _on_load_pre),
         (bpy.app.handlers.load_post, _on_load_post),
         (bpy.app.handlers.exit_pre, _on_exit_pre),
+        (bpy.app.handlers.undo_pre, _on_undo_pre),
         (bpy.app.handlers.undo_post, _on_undo_post),
+        (bpy.app.handlers.redo_pre, _on_redo_pre),
         (bpy.app.handlers.redo_post, _on_redo_post),
     )
     for collection, fn in pairs:
@@ -394,10 +562,15 @@ def _install_handlers():
 def _remove_handlers():
     global _HANDLERS_INSTALLED
     for collection, fn in (
+        (bpy.app.handlers.save_pre, _on_save_pre),
+        (bpy.app.handlers.save_post, _on_save_post),
+        (bpy.app.handlers.save_post_fail, _on_save_post_fail),
         (bpy.app.handlers.load_pre, _on_load_pre),
         (bpy.app.handlers.load_post, _on_load_post),
         (bpy.app.handlers.exit_pre, _on_exit_pre),
+        (bpy.app.handlers.undo_pre, _on_undo_pre),
         (bpy.app.handlers.undo_post, _on_undo_post),
+        (bpy.app.handlers.redo_pre, _on_redo_pre),
         (bpy.app.handlers.redo_post, _on_redo_post),
     ):
         if fn in collection:
@@ -442,11 +615,19 @@ class PreviewSession:
         self._overlay = None
         self._preview_action = None
         self._preview_slot = None
+        self._isolated_request = None
+        self._reset_pose = True
+        self._suspended_for_save = False
+        self._suspended_request = None
+        self._suspended_ui = None
+        self._scene_presentation = None
         _install_handlers()
         previous = active_session(armature)
         if previous is not None and previous is not self:
             previous.restore()
-        self._snapshot = _Snapshot(armature, scene)
+        self._scene_coord = _scene_coord(scene)
+        self._snapshot = _Snapshot(armature, scene, self._scene_coord.baseline)
+        self._scene_coord.sessions.append(self)
         _SESSIONS.append(self)
 
     # -- basic properties ---------------------------------------------------
@@ -648,14 +829,36 @@ class PreviewSession:
         finally:
             self._closed = True
             self._dirty = False
+            self._suspended_for_save = False
+            self._suspended_request = None
+            self._suspended_ui = None
             self._mode = None
             self._overlay = None
             self._preview_action = None
             self._preview_slot = None
+            self._isolated_request = None
+            self._scene_presentation = None
             if self in _SESSIONS:
                 _SESSIONS.remove(self)
+            if self in _SAVE_SUSPENDED:
+                _SAVE_SUSPENDED.remove(self)
+            self._detach_scene_coord()
             self._snapshot = None
         return list(self.problems)
+
+    def _detach_scene_coord(self):
+        coord = getattr(self, "_scene_coord", None)
+        if coord is None:
+            return
+        if self in coord.sessions:
+            coord.sessions.remove(self)
+        if self in coord.order:
+            coord.order.remove(self)
+        if not coord.sessions:
+            key = coord.scene.as_pointer() if coord.scene is not None else None
+            if key is not None and _SCENE_COORDS.get(key) is coord:
+                _SCENE_COORDS.pop(key, None)
+        self._scene_coord = None
 
     update_overlay = set_overlay
     end = restore
@@ -675,12 +878,112 @@ class PreviewSession:
         finally:
             self._closed = True
             self._dirty = False
+            self._suspended_for_save = False
+            self._suspended_request = None
+            self._suspended_ui = None
             self._mode = None
             self._overlay = None
             self._preview_action = None
             self._preview_slot = None
+            self._isolated_request = None
+            self._scene_presentation = None
             if self in _SESSIONS:
                 _SESSIONS.remove(self)
+            if self in _SAVE_SUSPENDED:
+                _SAVE_SUSPENDED.remove(self)
+            self._detach_scene_coord()
+            self._snapshot = None
+
+    # -- save suspension and resume ----------------------------------------
+
+    def _preview_request(self):
+        if self._closed:
+            return None
+        if self._mode == ISOLATED and self._isolated_request is not None:
+            return (ISOLATED, dict(self._isolated_request))
+        if self._mode == OVERLAY and self._overlay is not None:
+            ov = self._overlay
+            return (OVERLAY, {
+                "base_action": ov.base_action,
+                "base_slot": ov.base_slot,
+                "overlay_action": ov.overlay_action,
+                "overlay_slot": ov.overlay_slot,
+                "composition": ov.composition,
+                "influence": ov.influence,
+                "phase_offset": ov.phase_offset,
+                "frame_start": ov.frame_start,
+                "frame_end": ov.frame_end if ov.explicit_end else None,
+                "reset_pose": self._reset_pose,
+            })
+        return None
+
+    def _suspend_for_save(self, request=None, ui=None):
+        """Restore the snapshot so the file is written without preview state."""
+        if request is None:
+            request = self._preview_request()
+        if request is None:
+            return False
+        if self._suspended_for_save:
+            return False
+        if ui is None:
+            ui = (int(self.scene.frame_current),
+                  float(getattr(self.scene, "frame_subframe", 0.0)))
+        self._suspended_request = request
+        self._suspended_ui = ui
+        self._suspended_for_save = True
+        try:
+            self._restore_internal()
+        except Exception:
+            self._suspended_for_save = False
+            self._suspended_request = None
+            self._suspended_ui = None
+            raise
+        return True
+
+    def _resume_after_save(self):
+        """Re-apply the live preview after a Save or Save As operation."""
+        if not self._suspended_for_save:
+            return
+        self._suspended_for_save = False
+        request = self._suspended_request
+        ui = self._suspended_ui
+        self._suspended_request = None
+        self._suspended_ui = None
+        if self._closed or request is None:
+            return
+        kind, args = request
+        try:
+            self._dirty = True
+            if kind == ISOLATED:
+                self._apply_isolated(
+                    args["action"], args["slot"], args["layer"],
+                    args["frame_start"], args["frame_end"], args["reset_pose"])
+            elif kind == OVERLAY:
+                self._apply_overlay(
+                    args["base_action"], args["base_slot"], args["overlay_action"],
+                    args["overlay_slot"], args["composition"], args["influence"],
+                    args["phase_offset"], float(args["frame_start"]),
+                    args["frame_end"], args["reset_pose"])
+            if ui is not None:
+                try:
+                    self.scene.frame_set(int(ui[0]), subframe=float(ui[1]))
+                except (AttributeError, TypeError, RuntimeError):
+                    self.scene.frame_set(int(ui[0]))
+                self._evaluate()
+        except Exception as exc:
+            self.problems.append(f"resume after save failed: {exc}")
+            try:
+                self._restore_internal()
+            except Exception as rollback_exc:
+                self.problems.append(f"rollback after save resume failed: {rollback_exc}")
+            self._closed = True
+            self._dirty = False
+            self._mode = None
+            self._overlay = None
+            self._scene_presentation = None
+            if self in _SESSIONS:
+                _SESSIONS.remove(self)
+            self._detach_scene_coord()
             self._snapshot = None
 
     # -- internal application ----------------------------------------------
@@ -764,6 +1067,15 @@ class PreviewSession:
         end = max(int(round(end)), start + 1)
         scene.frame_start = start
         scene.frame_end = end
+        self._scene_presentation = {
+            "frame_start": start, "frame_end": end,
+            "fps": anim.FPS, "fps_base": 1.0,
+        }
+        coord = getattr(self, "_scene_coord", None)
+        if coord is not None:
+            if self in coord.order:
+                coord.order.remove(self)
+            coord.order.append(self)
 
     def _evaluate(self):
         scene = self.scene
@@ -780,6 +1092,12 @@ class PreviewSession:
 
     def _apply_isolated(self, action, slot, layer, frame_start, frame_end, reset_pose):
         arm = self.armature
+        self._reset_pose = bool(reset_pose)
+        self._isolated_request = {
+            "action": action, "slot": slot, "layer": layer,
+            "frame_start": frame_start, "frame_end": frame_end,
+            "reset_pose": bool(reset_pose),
+        }
         ad = self._animation_data(create=True)
         if ad is None:
             raise PreviewError("Could not create animation data on the armature")
@@ -857,6 +1175,7 @@ class PreviewSession:
                         composition, influence, phase_offset, frame_start,
                         frame_end, reset_pose):
         arm = self.armature
+        self._reset_pose = bool(reset_pose)
         ad = self._animation_data(create=True)
         if ad is None:
             raise PreviewError("Could not create animation data on the armature")
@@ -1050,33 +1369,24 @@ class PreviewSession:
             except (TypeError, RuntimeError):
                 pass
 
-        # Restore scene range/FPS, then the frame, then the exact pose.
-        scene_state = snapshot.scene
-        try:
-            scene.render.fps = scene_state.fps
-            scene.render.fps_base = scene_state.fps_base
-            scene.frame_start = scene_state.frame_start
-            scene.frame_end = scene_state.frame_end
-            scene.frame_step = scene_state.frame_step
-            if hasattr(scene, "use_preview_range"):
-                scene.use_preview_range = scene_state.use_preview_range
-                if hasattr(scene, "frame_preview_start"):
-                    scene.frame_preview_start = scene_state.preview_start
-                    scene.frame_preview_end = scene_state.preview_end
-                else:
-                    if hasattr(scene, "preview_start"):
-                        scene.preview_start = scene_state.preview_start
-                    if hasattr(scene, "preview_end"):
-                        scene.preview_end = scene_state.preview_end
-        except (AttributeError, RuntimeError, TypeError) as exc:
-            self.problems.append(f"scene restore failed: {exc}")
-        try:
-            scene.frame_set(int(scene_state.frame_current), subframe=float(scene_state.frame_subframe))
-        except (AttributeError, TypeError, RuntimeError):
+        # Restore scene presentation/range/FPS through the shared scene
+        # coordinator, then the exact pose. When other preview sessions on
+        # the same scene remain open, keep their newest scene presentation
+        # instead of returning to the baseline while they are still active.
+        coord = getattr(self, "_scene_coord", None)
+        self._scene_presentation = None
+        if coord is not None:
+            if self in coord.order:
+                coord.order.remove(self)
             try:
-                scene.frame_current = scene_state.frame_current
-            except (AttributeError, RuntimeError):
-                pass
+                _apply_scene_presentation(self, coord)
+            except (AttributeError, RuntimeError, TypeError) as exc:
+                self.problems.append(f"scene restore failed: {exc}")
+        else:
+            try:
+                _scene_state_write(snapshot.scene, True)
+            except (AttributeError, RuntimeError, TypeError) as exc:
+                self.problems.append(f"scene restore failed: {exc}")
         try:
             arm.data.pose_position = snapshot.object.pose_position
         except (AttributeError, RuntimeError):
@@ -1149,7 +1459,7 @@ class CDANIM_OT_preview_isolated(bpy.types.Operator):
     """Preview the active action alone, restoring the previous state with End Preview"""
     bl_idname = "cd_animator.preview_isolated"
     bl_label = "Preview active action (isolated)"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options = {"REGISTER"}
 
     @classmethod
     def poll(cls, context):
@@ -1176,7 +1486,7 @@ class CDANIM_OT_preview_overlay(bpy.types.Operator):
     """Preview an overlay action over a base action with explicit blend mode and influence"""
     bl_idname = "cd_animator.preview_overlay"
     bl_label = "Preview overlay"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options = {"REGISTER"}
 
     action: bpy.props.StringProperty(name="Overlay action", search=_action_names)
     base_action: bpy.props.StringProperty(name="Base action (empty: active)", search=_action_names)
@@ -1232,7 +1542,7 @@ class CDANIM_OT_preview_nla(bpy.types.Operator):
     """Preview the normal NLA stack without resetting pose or changing user NLA settings"""
     bl_idname = "cd_animator.preview_nla"
     bl_label = "Preview NLA composition"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options = {"REGISTER"}
 
     @classmethod
     def poll(cls, context):
@@ -1256,7 +1566,7 @@ class CDANIM_OT_preview_end(bpy.types.Operator):
     """End the current preview and restore the previous pose, action and NLA state"""
     bl_idname = "cd_animator.preview_end"
     bl_label = "End preview"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options = {"REGISTER"}
 
     @classmethod
     def poll(cls, context):

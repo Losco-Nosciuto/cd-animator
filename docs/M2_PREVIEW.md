@@ -114,11 +114,20 @@ FPS: valuta normalmente lo stack rispettando le impostazioni dell'utente.
   viene ripristinato con la traccia attiva originale; se Blender non consente
   il ripristino, il problema viene registrato in `session.problems` (fallback
   esplicito).
+- **Salvataggio / Save As / riapertura:** `save_pre` ripristina temporaneamente
+  lo snapshot baseline (azioni, slot, tracce NLA, pose, trasformazioni,
+  scena, FPS e proprietà custom) prima che Blender scriva il file; `save_post`
+  e `save_post_fail` riapplicano la preview live mantenendo frame e stato
+  visualizzato. Il file salvato contiene quindi lo stato pre-preview: nessuna
+  traccia temporanea, posa alterata o modifica transitoria. Alla riapertura
+  non restano sessioni attive né residui di preview. Più sessioni sulla stessa
+  scena condividono un unico snapshot baseline coordinato.
 - **Caricamento/chiusura file:** `load_pre` ripristina le sessioni aperte,
   `load_post` e `exit_pre` gestiscono l'invalidazione senza riferimenti stale.
-- **Undo/redo:** `undo_post`/`redo_post` invalidano le sessioni i cui
-  datablock potrebbero essere stati sostituiti da Blender; il ripristino
-  automatico non è possibile in quel caso e la sessione viene marcata chiusa.
+- **Undo/redo:** i quattro operatori di preview non aggiungono passi di undo;
+  `undo_pre`/`redo_pre` ripristinano e chiudono le sessioni prima che Blender
+  scambi lo stato, e `undo_post`/`redo_post` invalidano eventuali riferimenti
+  stale. Dopo Undo/Redo non restano tracce temporanee o sessioni fantasma.
 - **Disattivazione addon:** `unregister()` ripristina le sessioni aperte e
   rimuove gli handler.
 - **Chains/cloth:** la preview non chiama `chains.bake` né `cloth.set_range`;
@@ -165,7 +174,11 @@ Copertura del test sintetico:
 - compatibilità CD face/CD chains (senza rigenerazioni chains/cloth), rider
   seating, Action multi-slot e Fake User;
 - handler `load_pre`, `load_post`, disattivazione addon e operatori UI;
-- richieste invalide rifiutate senza mutare lo stato.
+- richieste invalide rifiutate senza mutare lo stato;
+- regressione dedicata `tests/check_preview_save.py` (40 controlli PASS):
+  `save_pre`/`save_post_fail`, Save As e Save con due sessioni concorrenti,
+  riapertura pulita del `.blend`, assenza di tracce temporanee/pose alterate,
+  gestione undo/redo senza sessioni stale.
 
 ### Regressione baseline
 
