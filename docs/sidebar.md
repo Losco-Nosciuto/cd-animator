@@ -58,6 +58,23 @@ Until you press Send to game or the refresh button, the list says "Check the gam
 
 The bottom of the tab shows what the selected armature plays.
 
+### Preview
+
+For a CD Animator armature the **Preview (reversible)** box offers preview
+modes that snapshot and restore the scene, pose, Action/slot and NLA state:
+
+| Button | What it does |
+|---|---|
+| Preview active action (isolated) | Shows the active Action alone, resets the pose so bones without channels stay at rest, and temporarily mutes interfering NLA tracks without deleting them. |
+| Overlay preview... | Shows a base Action overlaid with another Action using an explicitly chosen Blender blend mode and influence, with optional manual phase offset and end frame. |
+| NLA composition | Shows the normal NLA stack without resetting the pose or changing user NLA settings. |
+| End preview (restore) | Ends the active preview and restores the previous Action, slot, NLA tracks/strips, pose, object transform, frame, scene range and FPS. |
+
+While a preview is open the box names its mode and shows **End preview
+(restore)**. Deleting Blender's undo history or opening another file drops
+stale preview snapshots instead of applying them to the new file; disabling
+the add-on restores open previews where possible.
+
 A Face line names the facial clip on its face and its length, and a Voice line names the voice line playing with it.
 
 Then a box for the active clip, when it came from a clip file or the game:

@@ -12,7 +12,7 @@ from bpy_extras.io_utils import ExportHelper, ImportHelper
 from mathutils import Matrix
 
 from . import (actioncharts, anim, chains, clip, cloth, convert, creature_browser, creatures, export, ik,
-               ingame, mesh, meta, mocap, packs, retarget, skeleton, sounds, sway, voice)
+               ingame, mesh, meta, mocap, packs, preview, retarget, skeleton, sounds, sway, voice)
 from .formats import material, pac, paa_codec
 from .formats import sockets as sockets_format
 
@@ -2449,6 +2449,21 @@ class CDANIM_PT_panel(bpy.types.Panel):
                 col.label(text=text if there else text + ", which is not in the folder",
                           icon="NODETREE" if there else "ERROR")
         obj = context.object
+        if skeleton.is_cd_armature(obj):
+            session = preview.active_session(obj)
+            if session is not None:
+                box = self.layout.box()
+                box.label(text=f"Preview: {session.mode or 'active'}", icon="HIDE_OFF")
+                box.operator(preview.CDANIM_OT_preview_end.bl_idname, text="End preview (restore)", icon="LOOP_BACK")
+            else:
+                box = self.layout.box()
+                box.label(text="Preview (reversible)")
+                box.operator(preview.CDANIM_OT_preview_isolated.bl_idname,
+                             text="Preview active action (isolated)", icon="ACTION")
+                box.operator(preview.CDANIM_OT_preview_overlay.bl_idname,
+                             text="Overlay preview...", icon="NLA")
+                box.operator(preview.CDANIM_OT_preview_nla.bl_idname,
+                             text="NLA composition", icon="NLA")
         face = anim.face_action(obj) if skeleton.is_cd_armature(obj) else None
         if face is not None:
             self.layout.label(text=f"Face: {face.name}, {int(face.frame_end)} frames", icon="USER")
@@ -2524,7 +2539,7 @@ def _menu_import(self, context):
     self.layout.operator(CDANIM_OT_game_character.bl_idname, text="Crimson Desert character from the game")
 
 
-_classes = (*creature_browser.CLASSES, CDANIM_AP_prefs, CDANIM_PG_clip, CDANIM_UL_clips, CDANIM_OT_import_pab, CDANIM_OT_import_paa, CDANIM_OT_export_paa, CDANIM_OT_new_clip,
+_classes = (*creature_browser.CLASSES, *preview.CLASSES, CDANIM_AP_prefs, CDANIM_PG_clip, CDANIM_UL_clips, CDANIM_OT_import_pab, CDANIM_OT_import_paa, CDANIM_OT_export_paa, CDANIM_OT_new_clip,
             CDANIM_OT_game_skeleton, CDANIM_OT_game_clip, CDANIM_OT_game_new_clip, CDANIM_OT_game_mesh, CDANIM_OT_import_pac, CDANIM_OT_game_character, CDANIM_OT_game_characters, CDANIM_OT_game_prop, CDANIM_OT_bake_chains, CDANIM_OT_ik_controls,
             CDANIM_OT_set_length, CDANIM_OT_make_loop, CDANIM_OT_end_on_idle, CDANIM_OT_event_add, CDANIM_OT_event_remove, CDANIM_UL_events, CDANIM_OT_tag_footsteps, CDANIM_OT_mocap, CDANIM_OT_retarget,
             CDANIM_OT_seat_rider, CDANIM_OT_unseat_rider, CDANIM_OT_remove_face, CDANIM_OT_send_to_game,
@@ -2535,6 +2550,7 @@ _classes = (*creature_browser.CLASSES, CDANIM_AP_prefs, CDANIM_PG_clip, CDANIM_U
 
 def register():
     meta.register()
+    preview.register()
     for c in _classes:
         bpy.utils.register_class(c)
     bpy.types.TOPBAR_MT_file_import.append(_menu_import)
@@ -2543,6 +2559,7 @@ def register():
 
 
 def unregister():
+    preview.unregister()
     if _reseat_on_frame in bpy.app.handlers.frame_change_pre:
         bpy.app.handlers.frame_change_pre.remove(_reseat_on_frame)
     bpy.types.TOPBAR_MT_file_export.remove(_menu_export)
