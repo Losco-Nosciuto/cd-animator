@@ -750,6 +750,7 @@ def _build_character(op, context, idx, text, clip="", record=None, description=N
         hung = _hang_chains(context, arm)
         if hung:
             notes.append(hung)
+    imported_any = False
     for clip in clips:
         try:
             # A short name may end several clips' paths; the skeleton's own
@@ -758,12 +759,19 @@ def _build_character(op, context, idx, text, clip="", record=None, description=N
                 clip_name = packs.resolve(packs.clips_for(idx, ch.skeleton), clip, "clip", prefix=packs.MOTION, ext=".paa")
             except packs.PackError:
                 clip_name = packs.resolve(idx.clips, clip, "clip", prefix=packs.MOTION, ext=".paa")
-            action, unknown = anim.import_clip(context, arm, packs.fetch_clip(idx, clip_name))
+            action, unknown = anim.import_clip(context, arm, packs.fetch_clip(idx, clip_name),
+                                               layer=True, activate=False)
             if record is not None:
                 try:
                     clipdata.attach_record_provenance({clip_name: action}, idx, creatures.catalog(idx), record)
                 except (ValueError, OSError, KeyError, AttributeError):
                     pass
+            # Apply Action/slot/face-layer state now, deferred chain/cloth
+            # simulation until the final selection is known. Re-baking chains
+            # for every clip made a multi-clip character import block Blender
+            # for minutes on rigs with sway/chain bones.
+            anim.activate_clip(context, arm, action, layer=True, simulate=False)
+            imported_any = True
             on_face = anim.face_action(arm) is action
             notes.append(("INFO", f"{arm.name}: playing {action.name}{' on the face' if on_face else ''}"))
             if getattr(op, "voice", True):
@@ -775,6 +783,16 @@ def _build_character(op, context, idx, text, clip="", record=None, description=N
                                          f"this skeleton; it may be a clip for another one"))
         except (packs.PackError, ValueError, OSError) as exc:
             notes.append(("WARNING", f"{arm.name}: clip not imported: {exc}"))
+    if imported_any:
+        ad = arm.animation_data
+        active = ad.action if ad is not None else None
+        if active is not None:
+            try:
+                # Establish chains/cloth once on the final active Action and
+                # face layer, rather than once per imported clip.
+                anim.activate_clip(context, arm, active, layer=False, simulate=True)
+            except (packs.PackError, ValueError, OSError, RuntimeError) as exc:
+                notes.append(("WARNING", f"{arm.name}: clip preview setup failed: {exc}"))
     notes.append(("INFO", f"Built {arm.name}: {placed} meshes on {ch.skeleton.rsplit('/', 1)[-1]}"))
     return arm, placed, notes
 

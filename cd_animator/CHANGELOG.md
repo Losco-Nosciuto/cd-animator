@@ -1,4 +1,26 @@
-# CD Animator 0.46.0-rc.1
+# CD Animator 0.46.0-rc.2
+
+Validation candidate built from the frozen M0–M6 implementation, with a
+blocking import soft-lock fix. Blender manifest `version` remains the numeric
+`0.46.0` (`bl_info` `(0, 46, 0)`); `release_tag = "0.46.0-rc.2"` identifies
+this validation build.
+
+- Fixed the multi-clip **Import character** soft lock on rigs with sway/chain
+  bones (for example the Alpine Ibex): each imported clip activated with
+  `simulate=True` and re-ran `chains.bake`/`cloth.set_range` over all frames.
+  `anim.activate_clip(..., simulate=False)` now defers that work while
+  preserving Action/slot/face-layer semantics, and `_build_character` applies
+  all selected clips first and simulates chains/cloth once on the final active
+  Action and facial layer. A 3-clip Ibex import now runs one chain bake
+  (~3.5 s total including meshes); a 627-clip stress import completes (~19 s
+  headless) instead of blocking Blender for minutes.
+- Added `tests/check_import_activation.py` covering deferred simulation, face
+  layer preservation, single final chain bake and the real Ibex multi-clip
+  path.
+- The 10 pre-existing baseline failures remain documented separately and were
+  not fixed in this bugfix.
+
+## 0.46.0-rc.1
 
 Validation candidate built from the frozen M0–M6 implementation.
 Blender manifest `version` is the numeric-compatible `0.46.0` (`bl_info`

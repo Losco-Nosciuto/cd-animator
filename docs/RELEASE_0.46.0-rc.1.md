@@ -1,3 +1,7 @@
+> **Superata da `0.46.0-rc.2`.** Questa build conteneva il soft lock
+> multi-clip corretto in `0.46.0-rc.2` (`docs/RELEASE_0.46.0-rc.2.md`). Conservata
+> come riferimento storico; usare `cd_animator-0.46.0-rc.2.zip` per il collaudo.
+
 # Build di collaudo 0.46.0-rc.1
 
 Data: 19 dicembre 2026.

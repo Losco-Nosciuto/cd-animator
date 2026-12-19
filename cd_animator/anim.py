@@ -223,8 +223,14 @@ def import_clip(context, obj, path, layer=True, activate=True):
     return action, unknown
 
 
-def activate_clip(context, obj, action, layer=True):
-    """Preview a previously imported action using the normal importer setup."""
+def activate_clip(context, obj, action, layer=True, simulate=True):
+    """Preview a previously imported action using the normal importer setup.
+
+    With `simulate=False` only the Action/slot, face layer and scene range are
+    updated; chain/cloth simulation is deferred. That lets a multi-clip
+    import establish the final active Action and facial layer first, then
+    simulate chains and cloth once instead of re-baking every clip.
+    """
     slot = next(s for s in action.slots if s.target_id_type == "OBJECT")
     face_only = action.get("cd_face") is True
     reset_pose(obj)
@@ -246,6 +252,8 @@ def activate_clip(context, obj, action, layer=True):
     scene.render.fps_base = 1.0
     scene.frame_start = 0
     scene.frame_end = end
+    if not simulate:
+        return
     # Chains swing with the new clip (chains.py).
     from . import chains, cloth
     if chains.chain_bones(obj):
