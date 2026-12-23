@@ -381,12 +381,23 @@ def _is_additive_origins(origins):
     return any("additiveset" in str(path).lower() for path in origins or ())
 
 
+def _unknown_tracks_reason(unknown, total):
+    bones = "bone" if unknown == 1 else "bones"
+    return (f"{unknown}/{total} tracks not in rig; "
+            f"{unknown} animated {bones} skipped on import")
+
+
 def _check_clip(idx, name, skeleton, rig_hashes):
     """Check keyed track hashes and the clip's skeleton ownership against `skeleton`.
 
-    Status is ``compatible`` for a verified rig match, ``rejected`` for known
-    incompatibilities, ``unverified`` when ownership cannot be established,
-    and the existing ``missing``/``unreadable``/``empty`` failures.
+    Status is ``compatible`` for a verified rig/ownership match,
+    ``rejected`` for known incompatibilities, ``unverified`` when ownership
+    cannot be established, and the existing ``missing``/``unreadable``/``empty``
+    failures. A small number of unknown tracks does not by itself reject an
+    owned clip: the importer skips animated bones the skeleton lacks and export
+    preserves those tracks. Ownership is resolved before rejecting unknown
+    tracks so a clip for another skeleton is still rejected as an ownership
+    mismatch.
     """
     cache = getattr(idx, "_creature_clip_check_cache", None)
     if cache is None:
@@ -412,60 +423,58 @@ def _check_clip(idx, name, skeleton, rig_hashes):
         cache[key] = result
         return result
     unknown = sum(bone_hash not in rig_hashes for bone_hash in keyed)
-    if unknown:
-        result = ClipCheck("rejected", tracks=len(keyed), matched=len(keyed) - unknown, unknown=unknown,
-                           reason=f"{unknown}/{len(keyed)} tracks not in rig")
-        cache[key] = result
-        return result
-
+    matched = len(keyed) - unknown
     declared_text = skeleton_name.decode("utf-8", "replace").strip() if skeleton_name else ""
     info = _skeleton_index(idx)
     kind, owners, detail = _resolve_declared(info, declared_text)
+    declared = declared_text or detail
+
+    def compatible(owner, evidence):
+        reason = _unknown_tracks_reason(unknown, len(keyed)) if unknown else ""
+        return ClipCheck("compatible", tracks=len(keyed), matched=matched, unknown=unknown,
+                         declared=declared, reason=reason, owner=owner, evidence=evidence)
+
+    def rejected(reason, owner="", evidence=""):
+        return ClipCheck("rejected", tracks=len(keyed), matched=matched, unknown=unknown,
+                         declared=declared, reason=reason, owner=owner, evidence=evidence)
+
     if kind in ("none", "unknown_pab"):
         inferred = _inferred_skeletons(idx, name)
         if inferred:
             if target in inferred:
-                result = ClipCheck("compatible", tracks=len(keyed), matched=len(keyed), unknown=0,
-                                   declared=declared_text or detail, owner=target, evidence="path")
+                result = compatible(target, "path")
             else:
                 owner = sorted(inferred)[0]
-                result = ClipCheck("rejected", tracks=len(keyed), matched=len(keyed), unknown=0,
-                                   declared=declared_text or detail,
-                                   reason=f"animation path belongs to skeleton {owner}, not {target}",
-                                   owner=owner, evidence="path")
+                result = rejected(f"animation path belongs to skeleton {owner}, not {target}",
+                                  owner=owner, evidence="path")
+        elif unknown:
+            result = rejected(f"{unknown}/{len(keyed)} tracks not in rig")
         else:
             if kind == "unknown_pab":
                 reason = (f"declared skeleton {detail} is not in the index and "
                           "path does not identify a skeleton")
             else:
                 reason = "no declared skeleton and path does not identify a skeleton"
-            result = ClipCheck("unverified", tracks=len(keyed), matched=len(keyed), unknown=0,
-                               declared=declared_text or detail, reason=reason, evidence="none")
+            result = ClipCheck("unverified", tracks=len(keyed), matched=matched, unknown=0,
+                               declared=declared, reason=reason, evidence="none")
     elif kind == "non_skeleton":
-        result = ClipCheck("rejected", tracks=len(keyed), matched=len(keyed), unknown=0,
-                           declared=declared_text,
-                           reason=f"animation declares a non-skeleton model: {detail}",
-                           evidence="declared")
+        result = rejected(f"animation declares a non-skeleton model: {detail}",
+                          evidence="declared")
     elif kind == "ambiguous":
         if target in owners:
-            result = ClipCheck("compatible", tracks=len(keyed), matched=len(keyed), unknown=0,
-                               declared=declared_text, owner=target, evidence="declared")
+            result = compatible(target, "declared")
         else:
             owner = ", ".join(sorted(owners))
-            result = ClipCheck("rejected", tracks=len(keyed), matched=len(keyed), unknown=0,
-                               declared=declared_text,
-                               reason=f"animation declares an ambiguous skeleton {detail}; not {target}",
-                               owner=owner, evidence="declared")
+            result = rejected(
+                f"animation declares an ambiguous skeleton {detail}; not {target}",
+                owner=owner, evidence="declared")
     else:
         owner = next(iter(owners))
         if owner == target:
-            result = ClipCheck("compatible", tracks=len(keyed), matched=len(keyed), unknown=0,
-                               declared=declared_text, owner=owner, evidence="declared")
+            result = compatible(owner, "declared")
         else:
-            result = ClipCheck("rejected", tracks=len(keyed), matched=len(keyed), unknown=0,
-                               declared=declared_text,
-                               reason=f"animation declares skeleton {owner}, not {target}",
-                               owner=owner, evidence="declared")
+            result = rejected(f"animation declares skeleton {owner}, not {target}",
+                              owner=owner, evidence="declared")
     cache[key] = result
     return result
 

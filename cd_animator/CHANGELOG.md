@@ -17,6 +17,23 @@ engine and cinematic measurements are unchanged.
   `1_pc/13_pim/01_npc/cd_ss00054_24_impsmell2_1act_pim_ing_00`. Folder
   candidates and `packs.clips_for` now use the same canonical skeleton-folder
   matching (bear folder candidates: 42).
+- Creature Browser no longer rejects a rig-owned clip solely because a small
+  number of its animated tracks are unknown to the skeleton; ownership
+  (declared skeleton or clip path) is resolved before the unknown-track
+  count, and an owned clip stays **compatible** with a warning reason such as
+  `1/19 tracks not in rig; 1 animated bone skipped on import`, matching the
+  importer's skip-and-preserve behaviour for bones absent from the armature.
+  For the DLC `Animal_Blacktail_Rattlesnake_Wild_32402` record (key `32402`),
+  the seven directly referenced `cd_m0354_00_00_*` clips (including
+  `move_turn_l_00` and `move_turn_r_00`) now appear as compatible, giving 18
+  compatible clips (15 direct + 3 inherited), 7 folder candidates and 0
+  rejected clips in the skeleton folder. The missing hash (`0x970886a8`) is
+  absent from all 265 `.pab` skeletons in the index and is skipped by import
+  as documented in `docs/importing.md`; real ownership mismatches (for example
+  the directly referenced scorpion clip in the same cobra chart) remain
+  rejected, and additive/unverified categories are unchanged. The Elephant
+  package keeps its 66 additive candidates plus one previously hidden owned
+  clip becoming compatible (137 compatible total).
 - Animation Inspector now starts with a **Summary** section showing duration,
   current/import classification labels and evidence, root displacement in
   armature/world spaces, mean/median/max speed, net effective yaw and 3D

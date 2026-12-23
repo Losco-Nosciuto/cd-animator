@@ -64,7 +64,9 @@ presents the verified asset and animation associations.
    and whose skeleton ownership is verified against the resolved rig. Clips
    inherited from an `additiveset` container are opt-in **Additive
    candidates**; clips whose owner cannot be established are opt-in
-   **Unverified**; direct root-chart references are always kept. Each row shows its reference kinds (**Direct**, **Included Chart**, **Motion
+   **Unverified**; direct root-chart references are always kept. Owned clips
+   with a few animated bones absent from the skeleton remain compatible with a
+   skipped-bone warning, matching import/export. Each row shows its reference kinds (**Direct**, **Included Chart**, **Motion
    Blend**) and package slots (for example **DefaultUpperMain** and
    **RideOnHorse**); a single clip can keep several contexts and is
    deduplicated by full path. **Folder candidates** lists other clips in the

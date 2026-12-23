@@ -71,6 +71,12 @@ all'importazione e stato misurato sulle Action correnti.
   proprietario non determinabile); i contatori mostrano le righe filtrate. Le
   clip dirette del chart radice restano visibili. La vista `Folder candidates`
   resta separata e non verificata.
+- Le clip con ownership verificato (skeleton dichiarato o percorso del rig)
+  restano compatibili anche se alcune tracce animate non sono presenti nel
+  rig: il motivo `N/M tracks not in rig; N animated bones skipped on import`
+  è mostrato nei contesti di provenienza, coerente con l'importer che salta
+  quelle ossa e le preserva all'export. I mismatch reali di skeleton restano
+  esclusi; `Additive candidates`/`Unverified` restano invariati.
 - `Show provenance contexts` elenca tutti i contesti non esclusivi con record
   CharacterInfo (Base/DLC, chiave, nome), package, slot, chart radice,
   compatibilità, nodi diretti, inclusioni con catena `via`, motion blend con

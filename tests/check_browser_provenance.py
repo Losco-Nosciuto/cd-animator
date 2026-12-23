@@ -123,6 +123,20 @@ def main():
                and "motion blends:" in lines and "locomotion.motionblending slot 3" in lines
                and "dimensions [MovingSpeedRightInLocal]" in lines,
                "detail text lists every context, include chain and motion blend parameters")
+        warning_ctx = [{
+            "context": {"character": {"name": "Animal_Blacktail_Rattlesnake_Wild_32402",
+                                      "source": "dlc_01", "key": 32402},
+                        "package": "CD_NeutralCreature_Run_Cobra",
+                        "package_slot": "DefaultUpperMain", "root_chart": "a/cobra.paac"},
+            "references": {"direct_nodes": [{"chart": "a/cobra.paac", "node": 1}],
+                           "included_nodes": [], "blends": []},
+            "compatibility": {"status": "compatible",
+                              "reason": "1/19 tracks not in rig; 1 animated bone skipped on import"},
+        }]
+        warning_lines = "\n".join(inspector.provenance_lines(warning_ctx))
+        report("compatibility: compatible [verified] (1/19 tracks not in rig; "
+               "1 animated bone skipped on import)" in warning_lines,
+               "compatible partial-track warning is shown in provenance details")
         additive = [{"context": {"character": {"name": "One", "source": "Base", "key": 1},
                                  "package": "P", "package_slot": "DefaultUpperMain",
                                  "root_chart": "a/x.paac"},

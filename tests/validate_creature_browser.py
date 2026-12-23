@@ -176,14 +176,66 @@ def game_metadata(idx):
     assert bear_candidates and all(name.startswith("2_mon/cd_m0001_00_twofeet/cd_m0001_00_bear/")
                                    for name in bear_candidates)
     assert set(bear_refs.clips).isdisjoint(bear_candidates)
+    print("Bear 30048 ownership validation:", len(bear_refs.clips), "compatible,",
+          len(bear_refs.additive), "additive candidates,", len(bear_refs.unverified), "unverified,",
+          len(bear_refs.rejected), "excluded,", len(bear_candidates), "folder candidates")
     eagle_record = catalog.records[(packs.BASE, 30050)]
     eagle_refs = catalog.animations(catalog.details(eagle_record))
     assert len(eagle_refs.clips) == 77
     assert any("/m0003_00_crow/" in name for name in eagle_refs.clips)
     assert any("/m0003_00_goose/" in name for name in eagle_refs.rejected)
-    print("Bear 30048 ownership validation:", len(bear_refs.clips), "compatible,",
-          len(bear_refs.additive), "additive candidates,", len(bear_refs.unverified), "unverified,",
-          len(bear_refs.rejected), "excluded,", len(bear_candidates), "folder candidates")
+    snake_record = catalog.records[("dlc_01", 32402)]
+    assert snake_record.name == "Animal_Blacktail_Rattlesnake_Wild_32402"
+    snake_details = catalog.details(snake_record)
+    assert snake_details.model.skeleton.endswith("/m0005_00_snake/m0005_00_cobra")
+    snake_refs = catalog.animations(snake_details)
+    snake_candidates = catalog.candidates(snake_details)
+    snake_folder = set(packs.clips_for(idx, snake_details.model.skeleton))
+    assert len(snake_folder) == 25
+    snake_folder_refs = [name for name in snake_refs.references if name in snake_folder]
+    assert len(snake_folder_refs) == 18
+    assert len(snake_refs.clips) == 18
+    assert len(snake_refs.direct) == 15 and len(snake_refs.inherited) == 3
+    assert len(snake_refs.additive) == 0 and len(snake_refs.unverified) == 0
+    assert len(snake_refs.rejected) == 912
+    assert not any(name in snake_folder for name in snake_refs.rejected)
+    assert len(snake_candidates) == 7
+    assert set(snake_candidates).isdisjoint(snake_refs.clips)
+    snake_prefix = "2_mon/cd_m0005_00_snake/cd_m0005_00_cobra/cd_m0354_00_00_"
+    snake_m0354 = sorted(name for name in snake_refs.clips if snake_prefix in name)
+    assert len(snake_m0354) == 7
+    assert any(name.endswith("_move_turn_l_00") for name in snake_m0354)
+    assert any(name.endswith("_move_turn_r_00") for name in snake_m0354)
+    turn = next(name for name in snake_m0354 if name.endswith("_move_turn_l_00"))
+    snake_check = creatures._check_clip(idx, turn, snake_details.model.skeleton,
+                                         creatures._rig_hashes(idx, snake_details.model.skeleton))
+    assert (snake_check.status, snake_check.tracks, snake_check.matched, snake_check.unknown) == (
+        "compatible", 19, 18, 1)
+    assert "1/19 tracks not in rig" in snake_check.reason
+    assert "1 animated bone skipped on import" in snake_check.reason
+    assert snake_check.evidence == "path"
+    scorpion = "2_mon/cd_m0006_00_insect/cd_m0006_00_scorpion/00_mon/cd_scorpion_basic_00_00_nor_move_walk_f_ing_00"
+    assert scorpion in snake_refs.rejected and scorpion not in snake_refs.clips
+    assert "belongs to skeleton" in snake_refs.rejected[scorpion].reason
+    print("Snake 32402 partial-track validation:", len(snake_refs.clips), "compatible,",
+          len(snake_refs.direct), "direct,", len(snake_refs.inherited), "inherited,",
+          len(snake_candidates), "folder candidates, 0 rejected in folder")
+    elephant = catalog.details(catalog.records[(packs.BASE, 30053)])
+    elephant_refs = catalog.animations(elephant)
+    assert len(elephant_refs.clips) == 137
+    assert len(elephant_refs.direct) == 111 and len(elephant_refs.inherited) == 26
+    assert len(elephant_refs.additive) == 66 and not elephant_refs.unverified
+    assert len(elephant_refs.rejected) == 5371
+    assert not any(name in set(packs.clips_for(idx, elephant.model.skeleton))
+                   for name in elephant_refs.rejected)
+    print("Elephant additive regression:", len(elephant_refs.clips), "compatible,",
+          len(elephant_refs.additive), "additive,", len(elephant_refs.unverified), "unverified")
+    ibex = catalog.records[(packs.BASE, 1002315)]
+    ibex_refs = catalog.animations(catalog.details(ibex))
+    assert len(ibex_refs.clips) == 576 and len(ibex_refs.additive) == 49
+    assert not ibex_refs.unverified and len(ibex_refs.rejected) == 5330
+    print("Shared package/skeleton regression (Ibex):", len(ibex_refs.clips), "compatible,",
+          len(ibex_refs.additive), "additive,", len(ibex_refs.rejected), "excluded")
     assert all(r.name == "Animal_Eagle_Wild_30050" for r in catalog.search("30050"))
     assert {r.key for r in catalog.search("Animal_Fox_Wild_30050")} == {1004064}
     print("Exact key 30050 and fox record 1004064 remain separate")

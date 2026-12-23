@@ -284,7 +284,7 @@ def provenance_lines(contexts, blends=None, limit=5):
             status = compat.get("status", "unknown")
             reason = compat.get("reason") or ""
             lines.append(f"      compatibility: {status} [verified]"
-                         + (f" ({reason})" if reason and status != "compatible" else ""))
+                         + (f" ({reason})" if reason else ""))
         refs = entry.get("references", {})
         direct = refs.get("direct_nodes") or []
         included = refs.get("included_nodes") or []
