@@ -102,7 +102,8 @@ def main():
                "folder candidates stay separate and can be hidden")
         props = bpy.ops.cd_animator.creature_browser.get_rna_type().properties
         report(all(props.get(name) is not None for name in ("slot_filter", "show_direct", "show_included",
-                                                            "show_blend", "show_candidates", "show_provenance",
+                                                            "show_blend", "show_additive", "show_unverified",
+                                                            "show_candidates", "show_provenance",
                                                             "show_analysis", "count_direct", "count_included",
                                                             "count_blend")),
                "Creature Browser exposes combinable filters and collapsible details")

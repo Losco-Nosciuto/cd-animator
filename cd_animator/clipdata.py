@@ -707,7 +707,7 @@ def _chart_blend_path(raw):
     return path
 
 
-def _compatibility(idx, clip_name, skeleton):
+def _compatibility(idx, clip_name, skeleton, *, direct=False, additive=False):
     if not skeleton:
         return {"skeleton": None, "status": "unknown", "reason": "no target skeleton given"}
     try:
@@ -718,11 +718,14 @@ def _compatibility(idx, clip_name, skeleton):
             return {"skeleton": skeleton, "status": "unknown",
                     "reason": f"skeleton {key}.pab has no readable bones"}
         check = creatures._check_clip(idx, clip_name, key, rig)
+        check = creatures._classify_check(check, direct=direct, additive=additive)
         return {
             "skeleton": skeleton,
             "status": check.status,
             "reason": check.reason,
             "declared_skeleton": check.declared or None,
+            "owner": check.owner or None,
+            "evidence": check.evidence or None,
             "tracks": check.tracks,
             "matched": check.matched,
             "unknown": check.unknown,
@@ -846,6 +849,12 @@ def _record_graph(idx, root_contexts, skeleton, clip_names=None):
                         _append_unique(entry["examples"], detail)
 
         for clip_name, refs in root_refs.items():
+            additive = any("additiveset" in str(node.get("chart", "")).lower()
+                           for node in (*refs["direct_nodes"], *refs["included_nodes"]))
+            if not additive:
+                additive = any("additiveset" in str(via.get("chart", "")).lower()
+                               for blend in refs["blends"].values()
+                               for via in blend.get("via", ()))
             entry = {
                 "clip_path": clip_name,
                 "context": {
@@ -861,7 +870,9 @@ def _record_graph(idx, root_contexts, skeleton, clip_names=None):
                     "blends": sorted(refs["blends"].values(),
                                      key=lambda b: (b["blend"], b["slot"])),
                 },
-                "compatibility": _compatibility(idx, clip_name, skeleton),
+                "compatibility": _compatibility(idx, clip_name, skeleton,
+                                                direct=bool(refs["direct_nodes"]),
+                                                additive=additive),
             }
             by_clip.setdefault(clip_name, []).append(entry)
     return by_clip, blend_summaries

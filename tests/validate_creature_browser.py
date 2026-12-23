@@ -132,7 +132,8 @@ def game_metadata(idx):
             refs = catalog.animations(details)
             assert refs.clips and not refs.issues, (animal, refs.issues)
             assert set(refs.clips).isdisjoint(catalog.candidates(details))
-            assert len(refs.clips) + len(refs.rejected) == refs.raw_total
+            assert (len(refs.clips) + len(refs.additive) + len(refs.unverified)
+                    + len(refs.rejected) == refs.raw_total)
             assert len(refs.direct) + len(refs.inherited) == len(refs.clips)
         print(f"{animal}: {key}, {rig}, {package}, {len(refs.clips)} compatible of {refs.raw_total} references "
               f"({len(refs.direct)} direct, {len(refs.inherited)} inherited)")
@@ -140,18 +141,49 @@ def game_metadata(idx):
     assert fox.appearance.endswith("m0002_00_fox_0001_00005")
     refs = catalog.animations(fox)
     statuses = [check.status for check in refs.rejected.values()]
-    assert refs.raw_total == 5622 and len(refs.clips) == 335
-    assert len(refs.direct) == 142 and len(refs.inherited) == 193
-    assert statuses.count("rejected") == 5279 and statuses.count("empty") == 8
+    assert refs.raw_total == 5622 and len(refs.clips) == 233
+    assert len(refs.direct) == 142 and len(refs.inherited) == 91
+    assert len(refs.additive) == 97 and not refs.unverified
+    assert statuses.count("rejected") == 5284 and statuses.count("empty") == 8
     assert not any(name.startswith("1_pc/") for name in refs.clips)
     assert any("cd_fox" in name for name in refs.clips)
     assert any("/m0002_00_dog/" in name for name in refs.clips)
     assert sum("fox" in name for name in refs.clips) == 30
     assert "1_pc/1_phm/cd_phm_sword_00_01_add_stand_idle_000" in refs.rejected
-    assert "1_pc/1_phm/01_npc/cd_phm_adult_00_00_add_nor_std_hello_00" in refs.rejected
+    assert "1_pc/1_phm/01_npc/cd_phm_adult_00_00_add_nor_std_hello_00" in refs.additive
     assert any(name.endswith("cd_fox_basic_00_00_add_std_tail_00") for name in refs.inherited)
     print("Fox 30051 rig validation:", refs.raw_total, "references ->", len(refs.clips), "compatible,",
-          len(refs.rejected), "excluded (humanoid clips included)")
+          len(refs.additive), "additive candidates,", len(refs.rejected), "excluded")
+    bear = catalog.details(catalog.records[(packs.BASE, 30048)])
+    bear_refs = catalog.animations(bear)
+    target = "1_pc/13_pim/01_npc/cd_ss00054_24_impsmell2_1act_pim_ing_00"
+    assert target not in bear_refs.clips and target in bear_refs.rejected
+    assert "belongs to skeleton" in bear_refs.rejected[target].reason
+    assert packs.canonical_game_path(
+        "character/model/2_mon/cd_m0001_00_twofeet/cd_m0001_00_bear/cd_m0001_00_bear.pab"
+    ) == "character/model/2_mon/m0001_00_twofeet/m0001_00_bear/m0001_00_bear"
+    assert creatures._inferred_skeletons(idx, target) == frozenset(
+        {"character/model/1_pc/1_phm/phm_01"})
+    assert len(bear_refs.clips) == 260
+    assert len(bear_refs.additive) == 62 and len(bear_refs.unverified) == 4
+    assert not any(name.startswith("1_pc/") for name in bear_refs.clips)
+    bear_own = next(name for name in bear_refs.clips
+                    if "/cd_m0001_00_bear/00_mon/cd_bear_basic_" in name)
+    assert creatures._inferred_skeletons(idx, bear_own) == frozenset(
+        {packs.canonical_game_path(bear.skeleton)})
+    assert any("/cd_m0001_00_bear/00_mon/cd_bear_basic_" in name for name in bear_refs.clips)
+    bear_candidates = catalog.candidates(bear)
+    assert bear_candidates and all(name.startswith("2_mon/cd_m0001_00_twofeet/cd_m0001_00_bear/")
+                                   for name in bear_candidates)
+    assert set(bear_refs.clips).isdisjoint(bear_candidates)
+    eagle_record = catalog.records[(packs.BASE, 30050)]
+    eagle_refs = catalog.animations(catalog.details(eagle_record))
+    assert len(eagle_refs.clips) == 77
+    assert any("/m0003_00_crow/" in name for name in eagle_refs.clips)
+    assert any("/m0003_00_goose/" in name for name in eagle_refs.rejected)
+    print("Bear 30048 ownership validation:", len(bear_refs.clips), "compatible,",
+          len(bear_refs.additive), "additive candidates,", len(bear_refs.unverified), "unverified,",
+          len(bear_refs.rejected), "excluded,", len(bear_candidates), "folder candidates")
     assert all(r.name == "Animal_Eagle_Wild_30050" for r in catalog.search("30050"))
     assert {r.key for r in catalog.search("Animal_Fox_Wild_30050")} == {1004064}
     print("Exact key 30050 and fox record 1004064 remain separate")

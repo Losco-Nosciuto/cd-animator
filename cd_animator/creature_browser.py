@@ -244,7 +244,14 @@ def _apply_clips(op, context):
             _scheduling_suspended = was
     animations = catalog.animations(details)
     provenance = clipdata.record_provenance(packs.index(context), catalog, record)
-    names = list(animations.clips) if op.clip_view == "EXPLICIT" else catalog.candidates(details)
+    if op.clip_view == "EXPLICIT":
+        names = list(animations.clips)
+        if getattr(op, "show_additive", False):
+            names.extend(animations.additive)
+        if getattr(op, "show_unverified", False):
+            names.extend(animations.unverified)
+    else:
+        names = catalog.candidates(details)
     words = op.clip_query.strip().lower().replace("\\", "/").split()
     matches = [path for path in names if all(word in path for word in words)]
     if op.clip_view == "EXPLICIT":
@@ -260,18 +267,26 @@ def _apply_clips(op, context):
     for path in matches[:CLIP_PREVIEW]:
         contexts = provenance["clips"].get(path.lower(), [])
         slots, kinds = provenance_summary(contexts)
+        category = ""
         if op.clip_view == "EXPLICIT":
             op.count_direct += "Direct" in kinds
             op.count_included += "Included Chart" in kinds
             op.count_blend += "Motion Blend" in kinds
+            if path in animations.additive:
+                category = "Additive candidate"
+            elif path in animations.unverified:
+                category = "Unverified"
         row = op.clips.add()
         row.name = path.rsplit("/", 1)[-1]
         row.path = path
         if op.clip_view == "EXPLICIT":
-            row.kind = "Direct" if "Direct" in kinds else "Inherited"
+            row.kind = category or ("Direct" if "Direct" in kinds else "Inherited")
         else:
             row.kind = "Candidate"
-        row.kinds = ", ".join(kinds)
+        display_kinds = list(kinds)
+        if category:
+            display_kinds.append(category)
+        row.kinds = ", ".join(display_kinds)
         row.slots = ", ".join(slots)
         row.direct = "Direct" in kinds
         row.included = "Included Chart" in kinds
@@ -451,6 +466,10 @@ class CDANIM_OT_creature_browser(Operator):
                                 description="Show clips referenced through included action charts", options={"SKIP_SAVE"})
     show_blend: BoolProperty(name="Motion blend", default=True, update=_filter_changed,
                              description="Show clips referenced by motion blending examples", options={"SKIP_SAVE"})
+    show_additive: BoolProperty(name="Additive candidates", default=False, update=_filter_changed,
+                                description="Show matching clips from an included additiveset chart, even when declared for another skeleton", options={"SKIP_SAVE"})
+    show_unverified: BoolProperty(name="Unverified", default=False, update=_filter_changed,
+                                  description="Show bone-compatible clips whose skeleton ownership cannot be established", options={"SKIP_SAVE"})
     show_candidates: BoolProperty(name="Folder candidates", default=True, update=_filter_changed,
                                   description="Show unverified motion-folder candidates", options={"SKIP_SAVE"})
     show_provenance: BoolProperty(name="Show provenance contexts", default=False, options={"SKIP_SAVE"})
@@ -531,6 +550,7 @@ class CDANIM_OT_creature_browser(Operator):
         if self.clip_view == "EXPLICIT":
             layout.label(text=f"{len(animations.clips):,} compatible of {animations.raw_total:,} referenced clips")
             layout.label(text=f"{len(animations.direct):,} direct · {len(animations.inherited):,} inherited · "
+                              f"{len(animations.additive):,} additive · {len(animations.unverified):,} unverified · "
                               f"{len(animations.rejected):,} excluded by validation")
         filter_row = layout.row(align=True)
         filter_row.prop(self, "slot_filter", text="")
@@ -539,6 +559,9 @@ class CDANIM_OT_creature_browser(Operator):
         kind_row.prop(self, "show_direct", toggle=True)
         kind_row.prop(self, "show_included", toggle=True)
         kind_row.prop(self, "show_blend", toggle=True)
+        if self.clip_view == "EXPLICIT":
+            kind_row.prop(self, "show_additive", toggle=True)
+            kind_row.prop(self, "show_unverified", toggle=True)
         if self.clip_view == "CANDIDATES":
             kind_row.prop(self, "show_candidates", toggle=True)
         if self.clip_view == "EXPLICIT":

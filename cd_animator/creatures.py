@@ -1,5 +1,6 @@
 """CharacterInfo catalog and animation references for the Creature Browser."""
 
+import re
 import struct
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -48,18 +49,22 @@ class ClipCheck:
     unknown: int = 0
     declared: str = ""
     reason: str = ""
+    owner: str = ""
+    evidence: str = ""
 
 
 @dataclass(frozen=True)
 class Animations:
-    clips: dict                   # rig-compatible clip -> tuple of referencing chart/blend paths
+    clips: dict                   # primary compatible clip -> tuple of referencing chart/blend paths
     issues: tuple
     references: dict = field(default_factory=dict)  # all referenced clip -> tuple origins
     direct_all: tuple = ()
     inherited_all: tuple = ()
-    direct: tuple = ()            # rig-compatible direct references
-    inherited: tuple = ()         # rig-compatible inherited references
+    direct: tuple = ()            # primary compatible direct references
+    inherited: tuple = ()         # primary compatible inherited references
     rejected: dict = field(default_factory=dict)    # non-compatible clip -> ClipCheck
+    additive: dict = field(default_factory=dict)    # cross-rig additive candidate clip -> origins
+    unverified: dict = field(default_factory=dict)  # bone-compatible clip without skeleton evidence -> origins
 
     @property
     def raw_total(self):
@@ -183,11 +188,13 @@ class Catalog:
         if not skeleton or not skeleton.startswith(packs.MODEL):
             return []
         folder = skeleton[len(packs.MODEL):].rpartition("/")[0]
+        folder = packs.canonical_game_path(folder)
         if not folder:
             return []
         explicit = self.animations(details).references
+        prefix = folder + "/"
         return [n for n in packs.clips_for(self.idx, skeleton)
-                if n.startswith(folder + "/") and n not in explicit]
+                if packs.canonical_game_path(n).startswith(prefix) and n not in explicit]
 
     def clip_error(self, name):
         """Check that a selected clip decodes."""
@@ -254,12 +261,138 @@ def cached_blend(idx, path):
     return _cached_parse(idx, "_creature_blend_cache", path, motionblend.parse)
 
 
+def _skeleton_index(idx):
+    """Canonical skeleton paths, directories and unique basenames for an index."""
+    info = getattr(idx, "_creature_skeleton_index", None)
+    if info is None:
+        paths = set()
+        directories = defaultdict(set)
+        by_name = defaultdict(set)
+        for raw in getattr(idx, "skeletons", ()):
+            canon = packs.canonical_game_path(raw)
+            if not canon:
+                continue
+            paths.add(canon)
+            directory, _, base = canon.rpartition("/")
+            if directory.startswith(packs.MODEL.rstrip("/")):
+                directories[directory].add(canon)
+                by_name[base].add(canon)
+        info = idx._creature_skeleton_index = {
+            "paths": frozenset(paths),
+            "dirs": {directory: frozenset(values) for directory, values in directories.items()},
+            "dir_list": tuple(sorted(directories, key=len, reverse=True)),
+            "by_name": {name: frozenset(values) for name, values in by_name.items()},
+        }
+    return info
+
+
+def _race_skeletons(info, race):
+    """Skeleton(s) used by a 1_pc race folder such as phm or 13_pim."""
+    race = str(race or "").lower()
+    own_dir = packs.MODEL + "1_pc/" + race
+    if own_dir in info["dirs"]:
+        return set(info["dirs"][own_dir])
+    code = race.split("_", 1)[1] if "_" in race else race
+    if code.endswith("m"):
+        key = packs.MODEL + "1_pc/1_phm/phm_01"
+    elif code.endswith("w"):
+        key = packs.MODEL + "1_pc/2_phw/phw_01"
+    else:
+        return set()
+    return {key} if key in info["paths"] else set()
+
+
+def _inferred_skeletons(idx, name):
+    """Skeleton owners inferred from a clip path, cached on the pack index."""
+    cache = getattr(idx, "_creature_clip_path_owner_cache", None)
+    if cache is None:
+        cache = idx._creature_clip_path_owner_cache = {}
+    if name in cache:
+        return cache[name]
+    info = _skeleton_index(idx)
+    clip = packs.canonical_game_path(name)
+    parts = clip.split("/")
+    owners = set()
+    if len(parts) >= 2 and parts[0] == "1_pc":
+        owners = _race_skeletons(info, parts[1])
+    elif clip:
+        model_clip = packs.MODEL + clip
+        for directory in info["dir_list"]:
+            if model_clip.startswith(directory + "/"):
+                owners = set(info["dirs"][directory])
+                break
+        if not owners:
+            for segment in parts[:-1]:
+                if re.fullmatch(r"\d{2}_[a-z]+", segment):
+                    owners = _race_skeletons(info, segment)
+                    if owners:
+                        break
+    result = frozenset(owners)
+    cache[name] = result
+    return result
+
+
+def _resolve_declared(info, raw):
+    """Resolve a clip's declared skeleton to canonical owner paths."""
+    text = str(raw or "").strip().replace("\\", "/").lower()
+    if not text:
+        return "none", frozenset(), ""
+    if not text.endswith(".pab"):
+        return "non_skeleton", frozenset(), text
+    canon = packs.canonical_game_path(text)
+    candidates = [canon]
+    if not canon.startswith(packs.MODEL):
+        candidates.insert(0, packs.MODEL + canon)
+    for candidate in candidates:
+        if candidate in info["paths"]:
+            return "declared", frozenset({candidate}), candidate
+    base = canon.rpartition("/")[2]
+    matches = info["by_name"].get(base, frozenset())
+    if len(matches) == 1:
+        return "declared", frozenset(matches), next(iter(matches))
+    if matches:
+        return "ambiguous", frozenset(matches), canon
+    return "unknown_pab", frozenset(), canon
+
+
+def _classify_check(check, *, direct=False, additive=False):
+    """Keep direct root nodes and additive-container clips as optional categories."""
+    if check.status == "compatible":
+        return check
+    bone_ok = check.tracks > 0 and check.unknown == 0 and check.status in ("rejected", "unverified")
+    if not bone_ok:
+        return check
+    if direct:
+        reason = "direct root chart reference"
+        if check.reason:
+            reason += ": " + check.reason
+        return ClipCheck("compatible", check.tracks, check.matched, check.unknown,
+                         check.declared, reason, check.owner, "direct")
+    if additive:
+        reason = "additive container reference"
+        if check.reason:
+            reason += ": " + check.reason
+        return ClipCheck("additive", check.tracks, check.matched, check.unknown,
+                         check.declared, reason, check.owner, "additiveset")
+    return check
+
+
+def _is_additive_origins(origins):
+    return any("additiveset" in str(path).lower() for path in origins or ())
+
+
 def _check_clip(idx, name, skeleton, rig_hashes):
-    """Check keyed track hashes, then reject an existing declared skeleton that differs."""
+    """Check keyed track hashes and the clip's skeleton ownership against `skeleton`.
+
+    Status is ``compatible`` for a verified rig match, ``rejected`` for known
+    incompatibilities, ``unverified`` when ownership cannot be established,
+    and the existing ``missing``/``unreadable``/``empty`` failures.
+    """
     cache = getattr(idx, "_creature_clip_check_cache", None)
     if cache is None:
         cache = idx._creature_clip_check_cache = {}
-    key = (skeleton, name)
+    target = packs.canonical_game_path(skeleton)
+    key = (target, name)
     if key in cache:
         return cache[key]
     entry = idx.by_path.get(packs.MOTION + name + ".paa")
@@ -280,21 +413,59 @@ def _check_clip(idx, name, skeleton, rig_hashes):
         return result
     unknown = sum(bone_hash not in rig_hashes for bone_hash in keyed)
     if unknown:
-        result = ClipCheck("rejected", len(keyed), len(keyed) - unknown, unknown,
+        result = ClipCheck("rejected", tracks=len(keyed), matched=len(keyed) - unknown, unknown=unknown,
                            reason=f"{unknown}/{len(keyed)} tracks not in rig")
         cache[key] = result
         return result
-    declared = ""
-    if skeleton_name:
-        declared = skeleton_name.decode("utf-8", "replace").strip().lower().replace("\\", "/")
-        if declared and not declared.startswith(packs.MODEL):
-            candidate = packs.MODEL + declared
-            declared = candidate if candidate in idx.by_path else declared
-    if declared and declared in idx.by_path and declared != skeleton + ".pab":
-        result = ClipCheck("rejected", len(keyed), len(keyed), 0, declared,
-                           f"animation declares a different skeleton: {declared}")
+
+    declared_text = skeleton_name.decode("utf-8", "replace").strip() if skeleton_name else ""
+    info = _skeleton_index(idx)
+    kind, owners, detail = _resolve_declared(info, declared_text)
+    if kind in ("none", "unknown_pab"):
+        inferred = _inferred_skeletons(idx, name)
+        if inferred:
+            if target in inferred:
+                result = ClipCheck("compatible", tracks=len(keyed), matched=len(keyed), unknown=0,
+                                   declared=declared_text or detail, owner=target, evidence="path")
+            else:
+                owner = sorted(inferred)[0]
+                result = ClipCheck("rejected", tracks=len(keyed), matched=len(keyed), unknown=0,
+                                   declared=declared_text or detail,
+                                   reason=f"animation path belongs to skeleton {owner}, not {target}",
+                                   owner=owner, evidence="path")
+        else:
+            if kind == "unknown_pab":
+                reason = (f"declared skeleton {detail} is not in the index and "
+                          "path does not identify a skeleton")
+            else:
+                reason = "no declared skeleton and path does not identify a skeleton"
+            result = ClipCheck("unverified", tracks=len(keyed), matched=len(keyed), unknown=0,
+                               declared=declared_text or detail, reason=reason, evidence="none")
+    elif kind == "non_skeleton":
+        result = ClipCheck("rejected", tracks=len(keyed), matched=len(keyed), unknown=0,
+                           declared=declared_text,
+                           reason=f"animation declares a non-skeleton model: {detail}",
+                           evidence="declared")
+    elif kind == "ambiguous":
+        if target in owners:
+            result = ClipCheck("compatible", tracks=len(keyed), matched=len(keyed), unknown=0,
+                               declared=declared_text, owner=target, evidence="declared")
+        else:
+            owner = ", ".join(sorted(owners))
+            result = ClipCheck("rejected", tracks=len(keyed), matched=len(keyed), unknown=0,
+                               declared=declared_text,
+                               reason=f"animation declares an ambiguous skeleton {detail}; not {target}",
+                               owner=owner, evidence="declared")
     else:
-        result = ClipCheck("compatible", len(keyed), len(keyed), 0, declared)
+        owner = next(iter(owners))
+        if owner == target:
+            result = ClipCheck("compatible", tracks=len(keyed), matched=len(keyed), unknown=0,
+                               declared=declared_text, owner=owner, evidence="declared")
+        else:
+            result = ClipCheck("rejected", tracks=len(keyed), matched=len(keyed), unknown=0,
+                               declared=declared_text,
+                               reason=f"animation declares skeleton {owner}, not {target}",
+                               owner=owner, evidence="declared")
     cache[key] = result
     return result
 
@@ -396,15 +567,22 @@ def resolve_animations(idx, roots, skeleton=None):
         problems = (*issues, f"Skeleton {skeleton}.pab has no readable bones")
         return Animations({}, problems, references=all_references,
                           direct_all=direct_all, inherited_all=inherited_all)
-    compatible, rejected = {}, {}
+    compatible, additive, unverified, rejected = {}, {}, {}, {}
     for name in sorted(all_references):
         check = _check_clip(idx, name, skeleton, rig_hashes)
+        check = _classify_check(check, direct=name in direct_all,
+                                additive=_is_additive_origins(all_references[name]))
         if check.status == "compatible":
             compatible[name] = all_references[name]
+        elif check.status == "additive":
+            additive[name] = all_references[name]
+        elif check.status == "unverified":
+            unverified[name] = all_references[name]
         else:
             rejected[name] = check
     direct = tuple(name for name in direct_all if name in compatible)
     inherited = tuple(name for name in inherited_all if name in compatible)
     return Animations(compatible, issues, references=all_references,
                       direct_all=direct_all, inherited_all=inherited_all,
-                      direct=direct, inherited=inherited, rejected=rejected)
+                      direct=direct, inherited=inherited, rejected=rejected,
+                      additive=additive, unverified=unverified)

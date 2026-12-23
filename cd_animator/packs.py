@@ -205,6 +205,39 @@ def loaded():
     return _index is not None
 
 
+def canonical_game_path(path):
+    """Canonical model/skeleton path: lower case, forward slashes, no ``.pab``
+    and without the optional ``cd_`` prefix on each path segment.
+
+    The game uses both spellings for the same skeleton (for example
+    ``2_mon/cd_m0001_00_twofeet/cd_m0001_00_bear`` in clip headers and
+    ``2_mon/m0001_00_twofeet/m0001_00_bear`` in the pack index).
+    """
+    if not path:
+        return ""
+    if isinstance(path, bytes):
+        path = path.decode("utf-8", "replace")
+    parts = []
+    for segment in str(path).strip().replace("\\", "/").lower().split("/"):
+        if not segment or segment == ".":
+            continue
+        if segment.startswith("cd_"):
+            segment = segment[3:]
+        if segment:
+            parts.append(segment)
+    out = "/".join(parts)
+    return out[:-4] if out.endswith(".pab") else out
+
+
+def _canonical_clip_entries(idx):
+    entries = getattr(idx, "_canonical_clip_entries", None)
+    if entries is None:
+        entries = idx._canonical_clip_entries = [
+            (name, canonical_game_path(name)) for name in idx.clips
+        ]
+    return entries
+
+
 def clips_for(idx, skeleton):
     """The clips in skeleton `skeleton`'s own folder (its game path without
     .pab), such as 1_pc/1_phm/ for Kliff's phm_01, or every clip when that
@@ -217,7 +250,15 @@ def clips_for(idx, skeleton):
     folder = skeleton[len(MODEL):].rsplit("/", 1)[0] + "/" if skeleton and skeleton.startswith(MODEL) else ""
     if folder not in idx._clips_by_folder:
         found = [c for c in idx.clips if c.startswith(folder)] if folder else []
-        found.sort(key=lambda c: "/" in c[len(folder):])
+        if found:
+            found.sort(key=lambda c: "/" in c[len(folder):])
+        elif folder:
+            folder_key = canonical_game_path(folder)
+            prefix = folder_key.rstrip("/") + "/"
+            matched = [(name, canon[len(prefix):]) for name, canon in _canonical_clip_entries(idx)
+                       if canon.startswith(prefix)]
+            matched.sort(key=lambda item: "/" in item[1])
+            found = [name for name, _relative in matched]
         idx._clips_by_folder[folder] = found or idx.clips
     return idx._clips_by_folder[folder]
 

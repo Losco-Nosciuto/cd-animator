@@ -66,8 +66,11 @@ all'importazione e stato misurato sulle Action correnti.
   Blend** e package slot distinti (es. **DefaultUpperMain**, **RideOnHorse**).
   I riferimenti diretti non sono trattati come esclusivi della specie.
 - Filtri combinabili: `Package slot`, `Direct`, `Included chart`, `Motion
-  blend`, `Folder candidates`; i contatori mostrano le righe filtrate. La vista
-  `Folder candidates` resta separata e non verificata.
+  blend`, `Additive candidates` (opt-in, clips da contenitore `additiveset`
+  con tracce compatibili ma proprietario diverso) e `Unverified` (opt-in,
+  proprietario non determinabile); i contatori mostrano le righe filtrate. Le
+  clip dirette del chart radice restano visibili. La vista `Folder candidates`
+  resta separata e non verificata.
 - `Show provenance contexts` elenca tutti i contesti non esclusivi con record
   CharacterInfo (Base/DLC, chiave, nome), package, slot, chart radice,
   compatibilità, nodi diretti, inclusioni con catena `via`, motion blend con
@@ -103,8 +106,9 @@ valori numerici raw.
 `Animal_AlpineIbex_10` (chiave 1002315) come riferimento P0/P0.01 senza
 hardcodare valori nel plugin:
 
-- grafo compatibile 627 clip: **DefaultUpperMain 458**, **RideOnHorse 409**,
-  comuni 240, solo D 218, solo R 169;
+- grafo filtrato per ownership 576 clip compatibili: **DefaultUpperMain 407**,
+  **RideOnHorse 365**, comuni 196, solo D 211, solo R 169; restano 49 additive
+  candidate opt-in (nessuna clip unverified);
 - **134 varianti direzionali di turning**, tutte raggiungibili solo tramite
   esempi di motion blend, ripartite **74 DefaultUpperMain / 134 RideOnHorse /
   60 solo RideOnHorse**;

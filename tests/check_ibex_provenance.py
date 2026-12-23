@@ -89,13 +89,14 @@ def main():
         def refs(name):
             return [e["references"] for e in clips.get(name, [])]
 
-        # P0/P0.01 graph reference: D 458, R 409, both 240, onlyD 218, onlyR 169, union 627.
+        # Ownership-filtered counts for the same P0/P0.01 graph: union 576
+        # (D 407, R 365, both 196, onlyD 211, onlyR 169).
         d_slots = {name for name in compatible if "DefaultUpperMain" in slot_set(name)}
         r_slots = {name for name in compatible if "RideOnHorse" in slot_set(name)}
-        report(len(compatible) == 627 and len(d_slots) == 458 and len(r_slots) == 409
-               and len(d_slots & r_slots) == 240 and len(d_slots - r_slots) == 218
+        report(len(compatible) == 576 and len(d_slots) == 407 and len(r_slots) == 365
+               and len(d_slots & r_slots) == 196 and len(d_slots - r_slots) == 211
                and len(r_slots - d_slots) == 169,
-               "compatible graph split matches DefaultUpperMain/RideOnHorse P0 counts")
+               "compatible graph split matches ownership-filtered DefaultUpperMain/RideOnHorse counts")
 
         directional = sorted(name for name in compatible
                              if DIRECTIONAL.search(name.rsplit("/", 1)[-1]))
@@ -131,6 +132,11 @@ def main():
         report(examples_ok, "directional blend references carry slot, example indices and parameters")
         report(slots_ok,
                "browser summary keeps package slots and classifies directional clips as Motion Blend only")
+        additive_probe = next((name for name in animations.additive if clips.get(name.lower())), None)
+        report(additive_probe is not None
+               and all(e["compatibility"]["status"] == "additive"
+                       for e in clips[additive_probe.lower()]),
+               "additive candidates keep a separate compatibility status in provenance")
         report(all(creature_browser.clip_visible(clips[name], slot_filter=slot,
                                                  show_direct=False, show_included=False,
                                                  show_blend=True)
@@ -173,10 +179,10 @@ def main():
         with patch.object(creature_browser.creatures, "catalog", return_value=fresh), \
                 patch.object(paa_codec, "decode_file", side_effect=AssertionError("full clip decode during list")):
             creature_browser._apply_clips(op, bpy.context)
-            report(op.clip_count == 627 and len(op.clips) == 627
+            report(op.clip_count == 576 and len(op.clips) == 576
                    and op._slot_options == ["DefaultUpperMain", "RideOnHorse"]
                    and all(row.kinds and row.slots for row in op.clips),
-                   "browser builds 627 rows with kinds/slots without decoding any clip keys")
+                   "browser builds 576 verified rows with kinds/slots without decoding any clip keys")
             op.show_included = False
             op.show_direct = False
             op.show_blend = True
@@ -201,6 +207,19 @@ def main():
             creature_browser._apply_clips(op, bpy.context)
             report(op.clip_count > 0 and all(row.kind != "Candidate" for row in op.clips[:20]),
                    "candidate toggle does not alter explicit referenced rows")
+            op.show_direct = op.show_included = op.show_blend = True
+            op.slot_filter = ""
+            op.show_additive = True
+            creature_browser._apply_clips(op, bpy.context)
+            expected_additive = sum(
+                1 for name in animations.additive
+                if creature_browser.clip_visible(clips.get(name.lower(), []),
+                                                 show_direct=op.show_direct,
+                                                 show_included=op.show_included,
+                                                 show_blend=op.show_blend))
+            report(op.clip_count == 576 + expected_additive
+                   and any(row.kind == "Additive candidate" for row in op.clips[:600]),
+                   "additive candidates are opt-in and labeled separately from compatible rows")
     finally:
         try:
             cd_animator.unregister()

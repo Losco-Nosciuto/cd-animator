@@ -5,6 +5,18 @@ manifest `version` remains the numeric `0.46.0` (`bl_info` `(0, 46, 0)`);
 `release_tag = "0.46.0-rc.3"` identifies this validation build. Analysis
 engine and cinematic measurements are unchanged.
 
+- Creature Browser now validates skeleton ownership, not only keyed track
+  hashes: declared and path-inferred skeleton paths are canonicalized (case,
+  separators, `.pab`, optional `cd_` prefixes), clips declaring another
+  skeleton are rejected, and unresolved ownership becomes opt-in **Unverified**
+  instead of compatible. Matching clips inherited from an `additiveset` chart
+  become opt-in **Additive candidates**; direct root-chart references remain
+  visible. For `Animal_Bear_Wild_30048` this reduces compatible clips from
+  1,473 to 260 (plus 62 additive candidates and 4 unverified) and excludes
+  human scene/imp clips such as
+  `1_pc/13_pim/01_npc/cd_ss00054_24_impsmell2_1act_pim_ing_00`. Folder
+  candidates and `packs.clips_for` now use the same canonical skeleton-folder
+  matching (bear folder candidates: 42).
 - Animation Inspector now starts with a **Summary** section showing duration,
   current/import classification labels and evidence, root displacement in
   armature/world spaces, mean/median/max speed, net effective yaw and 3D

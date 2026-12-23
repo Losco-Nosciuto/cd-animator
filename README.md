@@ -60,8 +60,11 @@ presents the verified asset and animation associations.
 3. Select a record row. The compact summary shows the resolved appearance,
    skeleton and action package. The **Referenced** view lists clip files
    whose keyed bone tracks match the resolved rig and that are referenced by
-   the action package, directly or through included charts or motion blends.
-   Each row shows its reference kinds (**Direct**, **Included Chart**, **Motion
+   the action package, directly or through included charts or motion blends,
+   and whose skeleton ownership is verified against the resolved rig. Clips
+   inherited from an `additiveset` container are opt-in **Additive
+   candidates**; clips whose owner cannot be established are opt-in
+   **Unverified**; direct root-chart references are always kept. Each row shows its reference kinds (**Direct**, **Included Chart**, **Motion
    Blend**) and package slots (for example **DefaultUpperMain** and
    **RideOnHorse**); a single clip can keep several contexts and is
    deduplicated by full path. **Folder candidates** lists other clips in the
@@ -72,8 +75,8 @@ presents the verified asset and animation associations.
    structural hypotheses and undecoded information separately, including the
    raw source-unit root-channel motion snapshot.
 4. Use **Find animation** and the combinable **Package slot** / **Direct** /
-   **Included chart** / **Motion blend** / **Folder candidates** filters to
-   narrow the current list. Selection buttons: **Select all**, **Deselect
+   **Included chart** / **Motion blend** / **Additive candidates** /
+   **Unverified** / **Folder candidates** filters to narrow the current list. Selection buttons: **Select all**, **Deselect
    all**, **Select All Direct**, **Select All Inherited**, **Invert
    Selection**. Check rows individually or drag across checkboxes. Bulk
    buttons apply to the current filtered list and clear hidden checks.
